@@ -1,0 +1,241 @@
+"""Image generation for the /生图 command.
+
+Uses an OpenAI-compatible ``/v1/images/generations`` endpoint (the old DSH
+bot used toolcode's ``gpt-image-2.5-sunburst``).  Quotas follow the four
+windows of the old plugin: ten minutes, five hours, 24 hours and one week.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import aiohttp
+
+WINDOWS: Tuple[Tuple[str, int, str], ...] = (
+    ("ten_minutes", 600, "10 分钟"),
+    ("five_hours", 18000, "5 小时"),
+    ("day", 86400, "24 小时"),
+    ("week", 604800, "7 天"),
+)
+
+
+class ImageError(RuntimeError):
+    pass
+
+
+class ImageService:
+    def __init__(self, plugin) -> None:
+        self.plugin = plugin
+        self._session: Optional[aiohttp.ClientSession] = None
+        self._presets_cache: Optional[Tuple[float, List[Dict[str, Any]]]] = None
+
+    # -- helpers -----------------------------------------------------------
+    def _cfg(self, path: str, default=None):
+        return self.plugin.cfg.get(f"image.{path}", default)
+
+    def presets(self) -> List[Dict[str, Any]]:
+        cached = self._presets_cache
+        if cached and time.time() - cached[0] < 60:
+            return cached[1]
+        paths = [
+            Path(self.plugin.plugin_dir) / "assets" / "image-presets.json",
+            self.plugin.data_dir / "presets" / "image-presets.json",
+        ]
+        data: List[Dict[str, Any]] = []
+        for path in paths:
+            try:
+                if not path.exists():
+                    continue
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                data = [p for p in (raw.get("presets") or []) if isinstance(p, dict)]
+                if data:
+                    break
+            except Exception:  # noqa: BLE001
+                continue
+        self._presets_cache = (time.time(), data)
+        return data
+
+    @staticmethod
+    def _alias_candidates(preset: Dict[str, Any]) -> List[str]:
+        names = [str(a).strip() for a in (preset.get("aliases") or []) if str(a).strip()]
+        name = str(preset.get("name") or "")
+        head = name.split("（")[0].strip()
+        if head:
+            names.append(head)
+        return names
+
+    def resolve_prompt(self, text: str) -> Tuple[str, str]:
+        """Return (prompt, preset_name).  Prefix a matched preset appearance."""
+        body = str(text or "").strip()
+        if body[:7].lower() == "prompt:":
+            body = body[7:].strip()
+        elif body[:6].lower() == "prompt":
+            body = body[6:].lstrip(" :：")
+        lowered = body.lower()
+        best: Optional[Dict[str, Any]] = None
+        best_len = 0
+        for preset in self.presets():
+            for alias in self._alias_candidates(preset):
+                low = alias.lower()
+                if not low or not lowered.startswith(low):
+                    continue
+                rest = body[len(alias):]
+                if rest and rest[0] not in " \t　,，:：、-—~":
+                    continue
+                if len(alias) > best_len:
+                    best, best_len = preset, len(alias)
+        if not best:
+            return body, ""
+        appearance = str(best.get("appearance") or "").strip()
+        rest = body[best_len:].strip(" \t　,，:：、-—~")
+        prompt = f"{appearance}, {rest}" if rest else appearance
+        return prompt, str(best.get("name") or "")
+
+    def _provider(self) -> Dict[str, Any]:
+        providers = self.plugin.llm.providers()
+        wanted = str(self._cfg("provider_id", "") or "").strip()
+        provider = None
+        if wanted:
+            provider = next((p for p in providers if p.get("id") == wanted), None)
+            if not provider:
+                raise ImageError(f"找不到提供方 {wanted}")
+        if not provider:
+            provider = self.plugin.llm.global_provider()
+        if not provider:
+            raise ImageError("还没有配置模型提供方")
+        if provider.get("type") == "host":
+            raise ImageError("host 提供方不支持生图，请选 OpenAI 兼容的提供方")
+        if not provider.get("api_key"):
+            raise ImageError("这个提供方没有 API Key")
+        return provider
+
+    @staticmethod
+    def _endpoint(base_url: str) -> str:
+        base = str(base_url or "").strip().rstrip("/")
+        if base.endswith("/images/generations"):
+            return base
+        if base.endswith("/v1"):
+            return base + "/images/generations"
+        return base + "/v1/images/generations"
+
+    def _limit(self, key: str) -> int:
+        return int(self._cfg(f"quota_{key}", 0) or 0)
+
+    def quota(self) -> List[Dict[str, Any]]:
+        now = time.time()
+        out: List[Dict[str, Any]] = []
+        for key, seconds, label in WINDOWS:
+            limit = self._limit(key)
+            used = self.plugin.sqlite.count_image_usage(now - seconds)
+            out.append(
+                {
+                    "key": key,
+                    "label": label,
+                    "limit": limit,
+                    "used": used,
+                    "left": max(0, limit - used) if limit > 0 else -1,
+                }
+            )
+        return out
+
+    def _blocked(self) -> Optional[str]:
+        for item in self.quota():
+            limit = int(item["limit"])
+            if limit < 0:
+                return "生图已暂停（额度设为 -1）"
+            if limit > 0 and int(item["used"]) >= limit:
+                return f"{item['label']}的生图额度用完了（{item['used']}/{limit}）"
+        return None
+
+    async def _http(self) -> aiohttp.ClientSession:
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession()
+        return self._session
+
+    async def close(self) -> None:
+        if self._session and not self._session.closed:
+            await self._session.close()
+
+    # -- generation --------------------------------------------------------
+    async def generate(self, text: str, qq: str = "") -> Dict[str, Any]:
+        if not self._cfg("enabled", True):
+            raise ImageError("生图功能没开")
+        blocked = self._blocked()
+        if blocked:
+            raise ImageError(blocked)
+        prompt, preset = self.resolve_prompt(text)
+        if not prompt:
+            raise ImageError("要画什么呢？用 /生图 后面跟描述")
+        provider = self._provider()
+        model = str(self._cfg("model", "gpt-image-2.5-sunburst"))
+        size = str(self._cfg("size", "1024x1024"))
+        timeout = float(self._cfg("timeout", 180) or 180)
+        body = {"model": model, "prompt": prompt, "n": 1, "size": size}
+        url = self._endpoint(provider.get("base_url", ""))
+        session = await self._http()
+        try:
+            async with session.post(
+                url,
+                json=body,
+                headers={"Authorization": f"Bearer {provider['api_key']}", "Content-Type": "application/json"},
+                timeout=aiohttp.ClientTimeout(total=timeout),
+            ) as resp:
+                raw = await resp.read()
+                if resp.status != 200:
+                    detail = raw.decode("utf-8", "replace")[:300]
+                    raise ImageError(f"图像接口 HTTP {resp.status}: {detail}")
+                payload = json.loads(raw.decode("utf-8", "replace"))
+        except ImageError:
+            raise
+        except asyncio.TimeoutError as exc:
+            raise ImageError("图像接口超时了，稍后再试") from exc
+        except Exception as exc:  # noqa: BLE001
+            raise ImageError(f"图像接口出错: {exc}") from exc
+
+        items = payload.get("data") or []
+        if not items:
+            raise ImageError(f"图像接口没有返回图片: {str(payload)[:200]}")
+        item = items[0]
+        data: Optional[bytes] = None
+        if item.get("b64_json"):
+            data = base64.b64decode(item["b64_json"])
+        elif item.get("url"):
+            try:
+                async with session.get(item["url"], timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
+                    if resp.status != 200:
+                        raise ImageError(f"下载图片失败 HTTP {resp.status}")
+                    data = await resp.read()
+            except ImageError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                raise ImageError(f"下载图片失败: {exc}") from exc
+        if not data:
+            raise ImageError("图像接口返回里没有图片数据")
+
+        folder = Path(self.plugin.data_dir) / "images"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"img_{int(time.time() * 1000)}.png"
+        path.write_bytes(data)
+        self.plugin.sqlite.log_image_usage(qq, prompt)
+        return {
+            "ok": True,
+            "prompt": prompt,
+            "preset": preset,
+            "model": model,
+            "path": str(path),
+            "bytes": data,
+            "quota": self.quota(),
+        }
+
+    def status(self) -> Dict[str, Any]:
+        return {
+            "enabled": bool(self._cfg("enabled", True)),
+            "model": self._cfg("model", ""),
+            "quota": self.quota(),
+            "presets": len(self.presets()),
+            "recent": self.plugin.sqlite.recent_image_usage(10),
+        }

@@ -213,3 +213,25 @@ pre.log {
   .savebar { left: 64px; }
   .content { padding: 16px; }
 }
+
+/* ---------- chats ---------- */
+.chat-layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; margin-top: 14px; align-items: start; }
+.chat-list { display: flex; flex-direction: column; gap: 8px; max-height: 620px; overflow: auto; padding-right: 4px; }
+.chat-item { text-align: left; border: 1px solid var(--line); background: var(--panel-2); border-radius: 10px; padding: 10px 12px; cursor: pointer; color: inherit; }
+.chat-item:hover { border-color: #33506b; }
+.chat-item.active { border-color: var(--accent); background: var(--accent-dim); }
+.chat-item-top { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; }
+.chat-item-sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
+.chat-item-last { color: #b9c7d6; font-size: 12px; margin-top: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-pane { border: 1px solid var(--line); border-radius: 12px; background: var(--bg-soft); min-height: 360px; overflow: hidden; }
+.chat-pane-head { padding: 10px 14px; border-bottom: 1px solid var(--line); font-weight: 600; color: #cfe7ff; }
+.chat-log { padding: 14px; display: flex; flex-direction: column; gap: 10px; max-height: 560px; overflow: auto; }
+.msg { max-width: 86%; padding: 8px 11px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+.msg.user { align-self: flex-start; }
+.msg.bot { align-self: flex-end; background: rgba(94, 234, 212, 0.08); border-color: rgba(94, 234, 212, 0.28); }
+.msg-head { display: flex; justify-content: space-between; gap: 12px; font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+.msg-body { white-space: pre-wrap; word-break: break-word; font-size: 13px; }
+@media (max-width: 900px) { .chat-layout { grid-template-columns: 1fr; } }
+.preset-row { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px dashed rgba(148, 163, 184, 0.14); }
+.preset-row:last-child { border-bottom: 0; }
+.preset-row .muted { font-size: 12px; }

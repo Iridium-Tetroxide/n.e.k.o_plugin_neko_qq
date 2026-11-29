@@ -392,6 +392,175 @@
     box.appendChild(table);
   }
 
+  // ---------------------------------------------------------------- chats
+  let CHATS = [];
+  let ACTIVE_CHAT = null;
+
+  function clip(value, max) {
+    const raw = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+    return raw.length > max ? raw.slice(0, max - 1) + '…' : raw;
+  }
+
+  function chatLabel(chat) {
+    return (chat.chat_type === 'group' ? '群 ' : '私聊 ') + chat.chat_id;
+  }
+
+  function sameChat(chat) {
+    return ACTIVE_CHAT && chat.chat_type === ACTIVE_CHAT.chat_type
+      && String(chat.chat_id) === String(ACTIVE_CHAT.chat_id);
+  }
+
+  async function loadChats() {
+    const box = $('#chat-list');
+    if (box && !CHATS.length) box.innerHTML = '<p class="muted">读取中…</p>';
+    try {
+      const data = await runEntry('chat_overview', { limit: 60 }, 60000);
+      CHATS = data.chats || [];
+      renderChats();
+    } catch (err) {
+      if (box) box.innerHTML = '<p class="muted">读取失败：' + esc(err.message) + '</p>';
+    }
+  }
+
+  function renderChats() {
+    const box = $('#chat-list');
+    if (!box) return;
+    if (!CHATS.length) {
+      box.innerHTML = '<p class="muted">还没有聊天记录。等有人私聊或在群里叫机器人。</p>';
+      return;
+    }
+    box.innerHTML = '';
+    CHATS.forEach((chat) => {
+      const item = document.createElement('button');
+      item.className = 'chat-item' + (sameChat(chat) ? ' active' : '');
+      item.innerHTML = `
+        <div class="chat-item-top"><b>${esc(chatLabel(chat))}</b><span class="muted">${esc(fmtTime(chat.last_ts))}</span></div>
+        <div class="chat-item-sub">收到 ${esc(chat.user_count)} · 回复 ${esc(chat.bot_count)}</div>
+        <div class="chat-item-last">${esc(clip(chat.last_bot || chat.last_user || '', 52))}</div>`;
+      item.addEventListener('click', () => openChat(chat.chat_type, chat.chat_id));
+      box.appendChild(item);
+    });
+  }
+
+  async function openChat(chatType, chatId) {
+    ACTIVE_CHAT = { chat_type: chatType, chat_id: chatId };
+    renderChats();
+    const head = $('#chat-pane-head');
+    const log = $('#chat-detail');
+    if (!head || !log) return;
+    head.textContent = chatLabel(ACTIVE_CHAT) + ' · 读取中…';
+    try {
+      const data = await runEntry('chat_messages', { chat_type: chatType, chat_id: String(chatId), limit: 100 }, 60000);
+      const rows = data.rows || [];
+      head.textContent = chatLabel(ACTIVE_CHAT) + ' · ' + rows.length + ' 条';
+      log.innerHTML = '';
+      if (!rows.length) {
+        log.innerHTML = '<p class="muted">这个会话还没有可显示的消息。</p>';
+        return;
+      }
+      rows.forEach((row) => {
+        const node = document.createElement('div');
+        node.className = 'msg ' + (row.role === 'assistant' ? 'bot' : 'user');
+        const who = row.role === 'assistant' ? (S && S.persona && S.persona.name) || '机器人' : (row.name || row.qq || '对方');
+        node.innerHTML = `<div class="msg-head"><b>${esc(who)}</b><span>${esc(fmtTime(row.ts))}</span></div><div class="msg-body">${esc(row.text)}</div>`;
+        log.appendChild(node);
+      });
+      log.scrollTop = log.scrollHeight;
+    } catch (err) {
+      head.textContent = chatLabel(ACTIVE_CHAT);
+      log.innerHTML = '<p class="muted">读取失败：' + esc(err.message) + '</p>';
+    }
+  }
+
+  // ---------------------------------------------------------------- image
+  let IMAGE_META = null;
+  let IMAGE_PRESETS = [];
+
+  function quotaText(meta) {
+    const quota = (meta && meta.quota) || [];
+    return quota.map((q) => {
+      const limit = Number(q.limit) || 0;
+      if (limit < 0) return q.label + ' 暂停';
+      if (limit === 0) return q.label + ' 不限';
+      return q.label + ' 剩 ' + q.left + '/' + limit;
+    }).join(' · ');
+  }
+
+  function renderImageTab() {
+    if (!draft) return;
+    const sel = $('#image-provider');
+    if (sel) {
+      const providers = (draft.models && draft.models.providers) || [];
+      const current = getPath(draft, 'image.provider_id') || '';
+      sel.innerHTML = '<option value="">跟随全局</option>' + providers
+        .filter((p) => p && p.id)
+        .map((p) => `<option value="${esc(p.id)}">${esc(p.name || p.id)}</option>`).join('');
+      sel.value = current;
+    }
+    const quota = $('#image-quota');
+    if (quota) quota.textContent = IMAGE_META ? quotaText(IMAGE_META) : '';
+  }
+
+  function renderPresets() {
+    const box = $('#image-presets');
+    if (!box) return;
+    if (!IMAGE_PRESETS.length) {
+      box.innerHTML = '<p class="muted">还没有导入预设词库。</p>';
+      return;
+    }
+    box.innerHTML = IMAGE_PRESETS.map((p) => `
+      <div class="preset-row">
+        <b>${esc(p.name)}</b>
+        <span class="muted">${esc((p.aliases || []).join(' / '))}</span>
+      </div>`).join('');
+  }
+
+  async function loadImageMeta() {
+    renderImageTab();
+    try {
+      const status = await runEntry('image_status', {}, 30000);
+      IMAGE_META = status;
+      renderImageTab();
+    } catch (err) { /* keep the rest usable */ }
+    try {
+      const presets = await runEntry('image_presets', {}, 30000);
+      IMAGE_PRESETS = presets.presets || [];
+      renderPresets();
+    } catch (err) {
+      const box = $('#image-presets');
+      if (box) box.innerHTML = '<p class="muted">读取预设失败：' + esc(err.message) + '</p>';
+    }
+  }
+
+  async function actImageTest(button) {
+    const input = $('#image-test-prompt');
+    const prompt = input ? input.value.trim() : '';
+    if (!prompt) { toast('先写一句想画什么', 'err'); return; }
+    const old = button.textContent;
+    button.disabled = true;
+    button.textContent = '画图中…';
+    const box = $('#image-result');
+    try {
+      const data = await runEntry('image_test', { prompt }, 250000);
+      IMAGE_META = Object.assign({}, IMAGE_META, { quota: data.quota });
+      renderImageTab();
+      if (box) {
+        box.style.display = 'block';
+        box.textContent = '已生成：' + data.path + '\n模型：' + data.model + '\n提示词：' + data.prompt;
+      }
+      toast('画好了', 'ok');
+    } catch (err) {
+      if (box) {
+        box.style.display = 'block';
+        box.textContent = '试画失败：' + err.message;
+      }
+      toast('试画失败：' + err.message, 'err');
+    } finally {
+      button.disabled = false;
+      button.textContent = old;
+    }
+  }
+
   // ---------------------------------------------------------------- status
   function text(id, value) {
     const node = document.getElementById(id);
@@ -450,6 +619,7 @@
     if (hint) hint.textContent = providers.length ? ('共 ' + providers.length + ' 个模型') : '还没有配置模型';
 
     renderSnowLuma(S.snowluma || {});
+    renderImageTab();
   }
 
   function renderSnowLuma(sl) {
@@ -1034,6 +1204,8 @@
     persona: ['人设', '角色卡与自定义人设'],
     reply: ['回复', '概率、静默标记与分段'],
     proactive: ['主动回复', '插话条件与每个群的次数上限'],
+    chat: ['聊天', '每个私聊/群的收到、回复与最近记录'],
+    image: ['生图', '/生图 指令、额度与预设词库'],
     memory: ['记忆', '群聊窗口、个人记忆与手动管理'],
     affect: ['心情与好感', '心情衰减与每个 QQ 的好感度'],
     qzone: ['QQ 空间', '自动发动态与好友动态'],
@@ -1053,6 +1225,8 @@
       if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
     } catch (err) { /* ignore */ }
     window.scrollTo({ top: 0 });
+    if (name === 'chat') loadChats();
+    if (name === 'image') loadImageMeta();
   }
 
   function bind() {
@@ -1070,6 +1244,8 @@
       if (!button) return;
       const act = button.dataset.act;
       if (act === 'reset') { resetConfig(); return; }
+      if (act === 'chat-refresh') { loadChats(); return; }
+      if (act === 'image-test') { actImageTest(button); return; }
       if (act === 'provider-add') {
         const list = collectProviders();
         list.push({ id: 'p_' + Date.now().toString(36), name: '新模型', type: 'openai', base_url: '', model: '', api_key: '', temperature: 0.8, max_tokens: 800, timeout: 120 });

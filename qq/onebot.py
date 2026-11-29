@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import time
 import uuid
@@ -221,6 +222,33 @@ class OneBotClient:
     async def send_group(self, group_id: Any, text: str, reply_to: Any = None, quote: bool = True) -> Dict[str, Any]:
         payload = self._message_payload(text, reply_to, quote)
         return await self.call("send_group_msg", {"group_id": int(group_id), "message": payload, "auto_escape": False})
+
+    async def send_image(
+        self,
+        chat_type: str,
+        chat_id: Any,
+        image: bytes,
+        caption: str = "",
+        reply_to: Any = None,
+        quote: bool = True,
+    ) -> Dict[str, Any]:
+        parts = []
+        if quote and reply_to:
+            parts.append({"type": "reply", "data": {"id": str(reply_to)}})
+        parts.append({"type": "image", "data": {"file": "base64://" + base64.b64encode(image).decode("ascii")}})
+        if caption:
+            parts.append({"type": "text", "data": {"text": caption}})
+        if chat_type == "group":
+            return await self.call(
+                "send_group_msg",
+                {"group_id": int(chat_id), "message": parts, "auto_escape": False},
+                timeout=60.0,
+            )
+        return await self.call(
+            "send_private_msg",
+            {"user_id": int(chat_id), "message": parts, "auto_escape": False},
+            timeout=60.0,
+        )
 
     async def get_cookies(self, domain: str) -> str:
         result = await self.call("get_cookies", {"domain": domain}, timeout=15)

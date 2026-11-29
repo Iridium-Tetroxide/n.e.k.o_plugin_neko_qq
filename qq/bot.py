@@ -18,6 +18,7 @@ from ..core.util import (
     strip_marker,
 )
 from ..features.affect import extract_favor_delta
+from ..features.imagegen import ImageError
 
 
 class QQBot:
@@ -250,6 +251,12 @@ class QQBot:
                 chat_type, chat_id, name, message_preview(text, 120),
             )
 
+        # Image command is handled before the reply-probability gate.
+        raw_text = text.strip()
+        if raw_text.startswith("/生图") or raw_text.startswith("生图 "):
+            await self._handle_image(chat_type, chat_id, qq, name, raw_text, message_id)
+            return
+
         # Trigger classification.
         direct = parsed["at_me"] or self._wake_hit(text)
         if parsed["reply_id"]:
@@ -337,6 +344,74 @@ class QQBot:
             self.plugin.memory.record(chat_type, chat_id, bubble, qq="", name=self.plugin.persona.name(), role="assistant", message_id=mid)
             self._remember_sent(mid, chat_type, chat_id)
         self.plugin.memory.maybe_summarize(chat_type, chat_id)
+
+    async def _handle_image(
+        self,
+        chat_type: str,
+        chat_id: Any,
+        qq: str,
+        name: str,
+        raw_text: str,
+        message_id: Any,
+    ) -> None:
+        """Handle ``/生图 <prompt>`` without consuming a normal reply chance."""
+        prompt = raw_text[3:].strip(" \t　:：") if raw_text.startswith("/生图") else raw_text[2:].strip(" \t　:：")
+        self.plugin.memory.record(chat_type, chat_id, raw_text, qq=qq, name=name, role="user", message_id=message_id)
+        if not prompt:
+            await self._send_bubbles(
+                chat_type, chat_id, ["用法：/生图 描述你想要的画面，例如 /生图 白龙娘在雨里散步"], reply_to=message_id
+            )
+            self.stats["replied"] += 1
+            return
+        cfg = self.plugin.cfg
+        if cfg.get("dry_run", False) or self._simulating:
+            self.last_reply = "（演练模式不会真的生图）"
+            self.stats["replied"] += 1
+            return
+        try:
+            result = await self.plugin.image.generate(prompt, qq=qq)
+        except ImageError as exc:
+            self.stats["errors"] += 1
+            text = f"生图失败：{exc}"
+            sent = await self._send_bubbles(chat_type, chat_id, [text], reply_to=message_id)
+            if sent:
+                self.plugin.memory.record(
+                    chat_type, chat_id, text, qq="", name=self.plugin.persona.name(), role="assistant", message_id=sent[0]
+                )
+            return
+        except Exception as exc:  # noqa: BLE001
+            self.stats["errors"] += 1
+            if self.plugin.logger:
+                self.plugin.logger.warning("neko_qq: image generation crashed: %s", exc)
+            await self._send_bubbles(chat_type, chat_id, [f"生图失败：{exc}"], reply_to=message_id)
+            return
+        caption = f"{result['preset']} · 画好啦" if result.get("preset") else "画好啦"
+        try:
+            resp = await self.plugin.onebot.send_image(
+                chat_type, chat_id, result["bytes"], caption=caption, reply_to=message_id
+            )
+        except Exception as exc:  # noqa: BLE001
+            self.stats["errors"] += 1
+            if self.plugin.logger:
+                self.plugin.logger.warning("neko_qq: image send failed: %s", exc)
+            await self._send_bubbles(chat_type, chat_id, ["图生成好了，但发送失败，稍后再试"], reply_to=message_id)
+            return
+        data = resp.get("data") if isinstance(resp.get("data"), dict) else {}
+        mid = data.get("message_id") if isinstance(data, dict) else None
+        self.stats["replied"] += 1
+        self.last_reply = f"[图片] {result['prompt']}"
+        self.plugin.memory.record(
+            chat_type,
+            chat_id,
+            f"[图片] {result['prompt']}",
+            qq="",
+            name=self.plugin.persona.name(),
+            role="assistant",
+            message_id=mid,
+        )
+        if mid:
+            self._remember_sent(mid, chat_type, chat_id)
+        self.plugin.mood.observe(raw_text, 0.6)
 
     def _make_bubbles(self, text: str) -> List[str]:
         cfg = self.plugin.cfg

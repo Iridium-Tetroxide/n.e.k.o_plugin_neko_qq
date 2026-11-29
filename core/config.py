@@ -97,6 +97,17 @@ DEFAULTS: Dict[str, Any] = {
         "max_step": 5,
         "daily_limit": 30,
     },
+    "image": {
+        "enabled": True,
+        "provider_id": "",
+        "model": "gpt-image-2.5-sunburst",
+        "size": "1024x1024",
+        "timeout": 180,
+        "quota_ten_minutes": 5,
+        "quota_five_hours": 20,
+        "quota_day": 30,
+        "quota_week": 100,
+    },
     "qzone": {
         "enabled": False,
         "use_onebot_cookies": True,

@@ -20,6 +20,8 @@
       <button data-tab="persona"><span class="ico">☾</span><span>人设</span></button>
       <button data-tab="reply"><span class="ico">✉</span><span>回复</span></button>
       <button data-tab="proactive"><span class="ico">◇</span><span>主动回复</span></button>
+      <button data-tab="chat"><span class="ico">❐</span><span>聊天</span></button>
+      <button data-tab="image"><span class="ico">✧</span><span>生图</span></button>
       <button data-tab="memory"><span class="ico">▤</span><span>记忆</span></button>
       <button data-tab="affect"><span class="ico">♡</span><span>心情与好感</span></button>
       <button data-tab="qzone"><span class="ico">☁</span><span>QQ 空间</span></button>
@@ -289,6 +291,56 @@
           <p class="hint">按群号添加覆盖，未列出的群使用上面的默认值。</p>
           <div class="row" style="margin-bottom:10px"><button class="btn small" data-act="policy-add">＋ 添加群</button></div>
           <div class="list-editor policy-editor" id="proactive-groups"></div>
+        </div>
+      </section>
+
+      <!-- chats -->
+      <section class="tab" id="tab-chat">
+        <div class="card">
+          <div class="row" style="justify-content:space-between">
+            <div>
+              <h3 style="margin:0">各聊天的回复情况</h3>
+              <p class="hint" style="margin:6px 0 0">按最近活跃排序，点一行查看聊天记录。只统计插件实际收到和处理过的消息。</p>
+            </div>
+            <button class="btn small" data-act="chat-refresh">刷新</button>
+          </div>
+          <div class="chat-layout">
+            <div class="chat-list" id="chat-list"><p class="muted">读取中…</p></div>
+            <div class="chat-pane">
+              <div class="chat-pane-head" id="chat-pane-head">选一个会话</div>
+              <div class="chat-log" id="chat-detail"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- image -->
+      <section class="tab" id="tab-image">
+        <div class="card">
+          <h3>生图（/生图 指令）</h3>
+          <p class="hint">在允许的私聊或群里发送 <code>/生图 描述</code>。走 OpenAI 兼容的 <code>/v1/images/generations</code>，默认模型 gpt-image-2.5-sunburst。额度四个时间窗，0 = 不限，-1 = 暂停。</p>
+          <div class="grid">
+            <label class="switch"><input type="checkbox" data-path="image.enabled"><span class="track"></span><b>启用生图</b></label>
+            <label class="field"><span>图像提供方（留空跟随全局）</span><select id="image-provider" data-path="image.provider_id"></select></label>
+            <label class="field"><span>模型</span><input type="text" data-path="image.model" placeholder="gpt-image-2.5-sunburst"></label>
+            <label class="field"><span>尺寸</span><input type="text" data-path="image.size" placeholder="1024x1024"></label>
+            <label class="field"><span>10 分钟额度</span><input type="number" data-path="image.quota_ten_minutes"></label>
+            <label class="field"><span>5 小时额度</span><input type="number" data-path="image.quota_five_hours"></label>
+            <label class="field"><span>24 小时额度</span><input type="number" data-path="image.quota_day"></label>
+            <label class="field"><span>7 天额度</span><input type="number" data-path="image.quota_week"></label>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <input id="image-test-prompt" type="text" placeholder="试画描述，例如 白龙娘在雨里散步" style="flex:1;min-width:240px">
+            <button class="btn" data-act="image-test">试画一张（消耗额度）</button>
+            <span class="muted" id="image-quota"></span>
+          </div>
+          <pre class="log" id="image-result" style="display:none"></pre>
+        </div>
+
+        <div class="card">
+          <h3>生图预设词库</h3>
+          <p class="hint">从旧机器人导入的角色外观。发送 <code>/生图 GPT 在喝咖啡</code> 会先补上这个角色的外观描述，再接你的场景。</p>
+          <div id="image-presets"><p class="muted">读取中…</p></div>
         </div>
       </section>
 

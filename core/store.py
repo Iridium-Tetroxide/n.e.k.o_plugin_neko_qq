@@ -73,6 +73,14 @@ class Store:
                     PRIMARY KEY (qq, day)
                 );
 
+                CREATE TABLE IF NOT EXISTS image_usage (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    qq TEXT DEFAULT '',
+                    prompt TEXT DEFAULT '',
+                    ts REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_image_usage_ts ON image_usage(ts);
+
                 CREATE TABLE IF NOT EXISTS kv (
                     k TEXT PRIMARY KEY,
                     v TEXT
@@ -176,6 +184,54 @@ class Store:
                 (chat_type, str(chat_id)),
             ).fetchone()
         return dict(row) if row else None
+
+    def chat_overview(self, limit: int = 30) -> List[Dict[str, Any]]:
+        limit = max(1, min(200, int(limit)))
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT m.chat_type AS chat_type, m.chat_id AS chat_id,
+                       COUNT(*) AS total,
+                       SUM(CASE WHEN m.role='user' THEN 1 ELSE 0 END) AS user_count,
+                       SUM(CASE WHEN m.role='assistant' THEN 1 ELSE 0 END) AS bot_count,
+                       MAX(m.ts) AS last_ts,
+                       (SELECT u.text FROM messages u
+                         WHERE u.chat_type=m.chat_type AND u.chat_id=m.chat_id AND u.role='user'
+                         ORDER BY u.ts DESC, u.id DESC LIMIT 1) AS last_user,
+                       (SELECT b.text FROM messages b
+                         WHERE b.chat_type=m.chat_type AND b.chat_id=m.chat_id AND b.role='assistant'
+                         ORDER BY b.ts DESC, b.id DESC LIMIT 1) AS last_bot
+                  FROM messages m
+                 GROUP BY m.chat_type, m.chat_id
+                 ORDER BY last_ts DESC
+                 LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["total"] = int(item.get("total") or 0)
+            item["user_count"] = int(item.get("user_count") or 0)
+            item["bot_count"] = int(item.get("bot_count") or 0)
+            result.append(item)
+        return result
+
+    def count_image_usage(self, since_ts: float) -> int:
+        with self._conn() as conn:
+            row = conn.execute("SELECT COUNT(*) AS n FROM image_usage WHERE ts>?", (float(since_ts),)).fetchone()
+        return int(row["n"]) if row else 0
+
+    def log_image_usage(self, qq: Any, prompt: str) -> None:
+        with self._conn() as conn:
+            conn.execute("INSERT INTO image_usage(qq, prompt, ts) VALUES (?,?,?)", (str(qq or ""), prompt or "", time.time()))
+
+    def recent_image_usage(self, limit: int = 10) -> List[Dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT qq, prompt, ts FROM image_usage ORDER BY ts DESC LIMIT ?", (max(1, int(limit)),)
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     # -- memories ----------------------------------------------------------
     def add_memory(self, scope: str, scope_id: Any, text: str, kind: str = "note") -> int:

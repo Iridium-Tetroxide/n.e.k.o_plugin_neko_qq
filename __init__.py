@@ -31,6 +31,7 @@ from .core.llm import LLMError, LLMHub
 from .core.store import Store
 from .features.affect import FavorService, MoodService
 from .features.bili import BiliService
+from .features.imagegen import ImageError, ImageService
 from .features.mail import MailService
 from .features.qzone import QzoneService
 from .features.snowluma import SnowLumaService
@@ -57,6 +58,7 @@ class NekoQQPlugin(NekoPluginBase):
         self.memory = MemoryService(self)
         self.mood = MoodService(self)
         self.favor = FavorService(self)
+        self.image = ImageService(self)
         self.onebot = OneBotClient(self)
         self.bot = QQBot(self)
         self.qzone = QzoneService(self)
@@ -67,6 +69,8 @@ class NekoQQPlugin(NekoPluginBase):
         self.onebot.on_ready = self._on_onebot_ready
         self._started = False
         self._started_at = 0.0
+        self._snowluma_task: Optional[asyncio.Task] = None
+        self._supervisor_task: Optional[asyncio.Task] = None
 
     # -- paths -------------------------------------------------------------
     def _resolve_data_dir(self) -> Path:
@@ -129,7 +133,14 @@ class NekoQQPlugin(NekoPluginBase):
 
     @lifecycle(id="shutdown")
     async def shutdown(self, **_):
+        for task in (self._supervisor_task, self._snowluma_task):
+            if task and not task.done():
+                task.cancel()
         await self._stop_services()
+        try:
+            await self.image.close()
+        except Exception:  # noqa: BLE001
+            pass
         try:
             await self.llm.close()
         except Exception:  # noqa: BLE001
@@ -139,6 +150,12 @@ class NekoQQPlugin(NekoPluginBase):
         return Ok({"status": "shutdown"})
 
     async def _apply_services(self) -> None:
+        # SnowLuma 可能重新生成 OneBot token；启动时对一次，避免 401。
+        try:
+            await self._sync_snowluma_endpoint()
+        except Exception as exc:  # noqa: BLE001
+            if self.logger:
+                self.logger.warning("neko_qq: snowluma endpoint sync failed: %s", exc)
         url = str(self.cfg.get("bot.onebot_ws", "") or "").strip()
         if url and not self.onebot._task:
             self.onebot.start()
@@ -153,7 +170,24 @@ class NekoQQPlugin(NekoPluginBase):
         if not self.mail._task:
             self.mail.start()
         if self.cfg.get("snowluma.enabled", True) and self.cfg.get("snowluma.auto_start", False):
-            asyncio.create_task(self._auto_snowluma())
+            self._snowluma_task = asyncio.create_task(self._auto_snowluma())
+        self._supervisor_task = asyncio.create_task(self._supervise_onebot())
+
+    async def _supervise_onebot(self) -> None:
+        """Reloads can race the old WS shutdown; nudge a few reconnects."""
+        for _ in range(4):
+            await asyncio.sleep(2.5)
+            if self.onebot.connected:
+                return
+            if not str(self.cfg.get("bot.onebot_ws", "") or "").strip():
+                return
+            try:
+                await self.onebot.restart()
+                if self.logger:
+                    self.logger.info("neko_qq: onebot reconnect nudge")
+            except Exception as exc:  # noqa: BLE001
+                if self.logger:
+                    self.logger.warning("neko_qq: onebot nudge failed: %s", exc)
 
     async def _stop_services(self) -> None:
         await self.onebot.stop()
@@ -349,12 +383,29 @@ class NekoQQPlugin(NekoPluginBase):
     )
     async def restart_onebot(self, **_):
         try:
+            await self._sync_snowluma_endpoint()
             await self.onebot.restart()
             return Ok({"ok": True})
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"重连失败: {exc}"))
 
     # -- snowluma ----------------------------------------------------------
+    async def _sync_snowluma_endpoint(self) -> Dict[str, Any]:
+        """Keep bot.onebot_ws / bot.token in sync with SnowLuma's own config."""
+        if not (self.cfg.get("snowluma.enabled", True) and self.cfg.get("snowluma.auto_connect", True)):
+            return {"synced": False, "reason": "未启用自动填入"}
+        endpoint = self.snowluma.read_endpoint()
+        if not endpoint.get("found"):
+            return {"synced": False, "reason": endpoint.get("reason", "没读到 OneBot 地址")}
+        url = str(self.cfg.get("bot.onebot_ws", "") or "").strip()
+        token = str(self.cfg.get("bot.token", "") or "").strip()
+        want_url = endpoint["ws_url"]
+        want_token = endpoint.get("token") or ""
+        if url == want_url and token == want_token:
+            return {"synced": False, "reason": "已是最新", "ws_url": want_url}
+        await self.cfg.update({"bot": {"onebot_ws": want_url, "token": want_token}})
+        return {"synced": True, "ws_url": want_url, "token_set": bool(want_token)}
+
     async def _apply_snowluma_endpoint(self) -> Dict[str, Any]:
         """Read SnowLuma's own OneBot config and point our client at it."""
         endpoint = self.snowluma.read_endpoint()
@@ -754,6 +805,139 @@ class NekoQQPlugin(NekoPluginBase):
             return Ok(await self.mail.check(force=True))
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"查收失败: {exc}"))
+
+    @plugin_entry(
+        id="debug_image_send",
+        name="测试生图并发送",
+        description="跳过 QQ 消息入口，直接用 /生图 的完整流程生成一张图并发送到指定会话，用来验证发送链路。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "chat_type": {"type": "string", "enum": ["private", "group"]},
+                "chat_id": {"type": "string", "description": "群号或对方QQ号"},
+                "prompt": {"type": "string"},
+            },
+            "required": ["chat_type", "chat_id", "prompt"],
+        },
+        metadata={"agent_hidden": True},
+        timeout=300.0,
+    )
+    async def debug_image_send(self, chat_type: str, chat_id: str, prompt: str, **_):
+        try:
+            await self.bot._handle_image(chat_type, str(chat_id), "", "测试", "/生图 " + str(prompt), None)
+            return Ok({"ok": True, "last_reply": self.bot.last_reply, "stats": dict(self.bot.stats)})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"测试生图失败: {exc}"))
+
+    # -- chats -------------------------------------------------------------
+    @plugin_entry(
+        id="chat_overview",
+        name="聊天总览",
+        description="按最近活跃排序列出所有私聊/群聊，以及收到多少条、回复多少条、最近一句话。",
+        input_schema={
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}},
+        },
+        timeout=30.0,
+    )
+    async def chat_overview(self, limit: int = 50, **_):
+        try:
+            chats = self.sqlite.chat_overview(limit)
+            return Ok({"chats": chats, "count": len(chats)})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取聊天列表失败: {exc}"))
+
+    @plugin_entry(
+        id="chat_messages",
+        name="聊天记录",
+        description="读取某个私聊/群聊最近的聊天记录。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "chat_type": {"type": "string", "enum": ["private", "group"]},
+                "chat_id": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 300, "default": 80},
+            },
+            "required": ["chat_type", "chat_id"],
+        },
+        timeout=30.0,
+    )
+    async def chat_messages(self, chat_type: str, chat_id: str, limit: int = 80, **_):
+        try:
+            rows = self.sqlite.recent_messages(chat_type, chat_id, limit)
+            return Ok({"chat_type": chat_type, "chat_id": str(chat_id), "rows": rows, "count": len(rows)})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取聊天记录失败: {exc}"))
+
+    @plugin_entry(
+        id="image_presets",
+        name="生图预设词库",
+        description="查看已导入的生图预设角色（旧机器人迁移过来的词库）。",
+        timeout=30.0,
+    )
+    async def image_presets(self, **_):
+        try:
+            candidates = [
+                Path(self.plugin_dir) / "assets" / "image-presets.json",
+                self.data_dir / "presets" / "image-presets.json",
+            ]
+            path = next((p for p in candidates if p.exists()), None)
+            if path is None:
+                return Ok({"presets": [], "count": 0, "note": "还没有导入预设词库"})
+            data = json.loads(path.read_text(encoding="utf-8"))
+            presets = data.get("presets") or []
+            return Ok(
+                {
+                    "presets": [
+                        {"name": p.get("name", ""), "aliases": p.get("aliases", []), "appearance": p.get("appearance", "")}
+                        for p in presets
+                    ],
+                    "count": len(presets),
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取预设词库失败: {exc}"))
+
+    @plugin_entry(
+        id="image_status",
+        name="生图状态",
+        description="查看生图开关、模型、预设词库数量与四个时间窗的剩余额度。",
+        timeout=30.0,
+    )
+    async def image_status(self, **_):
+        try:
+            return Ok(self.image.status())
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取生图状态失败: {exc}"))
+
+    @plugin_entry(
+        id="image_test",
+        name="试画一张",
+        description="用当前图像提供方生成一张图，验证 /生图 是否可用（会消耗一次额度）。",
+        input_schema={
+            "type": "object",
+            "properties": {"prompt": {"type": "string"}},
+            "required": ["prompt"],
+        },
+        timeout=240.0,
+    )
+    async def image_test(self, prompt: str, **_):
+        try:
+            result = await self.image.generate(prompt, qq="test")
+            return Ok(
+                {
+                    "ok": True,
+                    "prompt": result["prompt"],
+                    "preset": result["preset"],
+                    "model": result["model"],
+                    "path": result["path"],
+                    "quota": result["quota"],
+                }
+            )
+        except ImageError as exc:
+            return Err(SdkError(str(exc)))
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"试画失败: {exc}"))
 
     # -- memory ------------------------------------------------------------
     @plugin_entry(
