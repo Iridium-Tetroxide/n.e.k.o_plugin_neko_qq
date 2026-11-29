@@ -1,15 +1,34 @@
 """Mood (global, decaying) and favorability (per QQ number).
 
-Both are intentionally cheap to update: keyword heuristics run on every message,
-while the settings page can overwrite any value by hand.
+Mood still reacts to keyword heuristics, while favorability is left to the bot:
+the reply model ends its answer with a hidden ``<favor>+2</favor>`` tag, the
+plugin strips it, makes higher favor harder to raise, and caps how much one
+person can gain or lose per day.
 """
 from __future__ import annotations
 
 import math
+import re
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..core.util import clamp
+
+FAVOR_TAG_RE = re.compile(r"<favor>\s*([+-]?\d+(?:\.\d+)?)\s*</favor>", re.IGNORECASE)
+
+
+def extract_favor_delta(text: str) -> Tuple[str, Optional[float]]:
+    """Remove the hidden favor tag from a reply and return its numeric value."""
+    raw = text or ""
+    match = FAVOR_TAG_RE.search(raw)
+    if not match:
+        return raw, None
+    cleaned = FAVOR_TAG_RE.sub("", raw).rstrip()
+    try:
+        return cleaned, float(match.group(1))
+    except (TypeError, ValueError):
+        return cleaned, None
+
 
 POSITIVE_WORDS = (
     "谢谢", "感谢", "喜欢", "爱你", "可爱", "好棒", "厉害", "开心", "高兴", "抱抱", "贴贴",
@@ -150,8 +169,113 @@ class FavorService:
     def add(self, qq: Any, delta: float) -> float:
         return self.set(qq, self.get(qq) + float(delta))
 
+    # -- bot-driven changes ------------------------------------------------
+    def _max_step(self) -> float:
+        try:
+            return max(0.0, float(self.plugin.cfg.get("favor.max_step", 5)))
+        except (TypeError, ValueError):
+            return 5.0
+
+    def _daily_limit(self) -> float:
+        try:
+            return float(self.plugin.cfg.get("favor.daily_limit", 30))
+        except (TypeError, ValueError):
+            return 30.0
+
+    @staticmethod
+    def _today() -> str:
+        return time.strftime("%Y-%m-%d")
+
+    def daily_state(self, qq: Any) -> Dict[str, float]:
+        return self.plugin.sqlite.get_favor_daily(qq, self._today())
+
+    def growth_factor(self, qq: Any) -> float:
+        """Higher favor grows slower; returns 0.05..1.0."""
+        low, high = self._limits()
+        span = high - low
+        if span <= 0:
+            return 1.0
+        return max(0.05, min(1.0, (high - self.get(qq)) / span))
+
+    def adjust(self, qq: Any, raw_delta: float) -> Dict[str, Any]:
+        """Apply a bot-decided delta after difficulty and daily caps.
+
+        ``favor.daily_limit``: >0 caps each direction per local day, 0 means
+        unlimited, -1 freezes changes. Returns a small report for logs/UI.
+        """
+        result: Dict[str, Any] = {"applied": 0.0, "before": self.get(qq), "after": self.get(qq), "reason": ""}
+        if not qq or not self.plugin.cfg.get("favor.enabled", True):
+            result["reason"] = "disabled"
+            return result
+        if not self.plugin.cfg.get("favor.bot_decides", True):
+            result["reason"] = "manual"
+            return result
+        try:
+            step = float(raw_delta)
+        except (TypeError, ValueError):
+            result["reason"] = "invalid"
+            return result
+        max_step = self._max_step()
+        if max_step <= 0:
+            result["reason"] = "step-disabled"
+            return result
+        step = clamp(step, -max_step, max_step)
+        if step > 0:
+            step = round(step * self.growth_factor(qq), 2)
+        if abs(step) < 0.01:
+            result["reason"] = "no-change"
+            return result
+
+        limit = self._daily_limit()
+        if limit < 0:
+            result["reason"] = "daily-frozen"
+            return result
+        daily = self.daily_state(qq)
+        if limit > 0:
+            if step > 0:
+                remaining = limit - float(daily.get("gain", 0.0))
+                if remaining <= 0:
+                    result["reason"] = "daily-gain-limit"
+                    return result
+                step = min(step, remaining)
+            else:
+                remaining = limit - float(daily.get("loss", 0.0))
+                if remaining <= 0:
+                    result["reason"] = "daily-loss-limit"
+                    return result
+                step = max(step, -remaining)
+
+        low, high = self._limits()
+        before = self.get(qq)
+        after = clamp(before + step, low, high)
+        applied = round(after - before, 2)
+        if abs(applied) < 0.01:
+            result["reason"] = "range-limit"
+            return result
+        self.set(qq, after)
+        self.plugin.sqlite.bump_favor_daily(
+            qq,
+            self._today(),
+            gain=applied if applied > 0 else 0.0,
+            loss=-applied if applied < 0 else 0.0,
+        )
+        result.update({"applied": applied, "before": before, "after": after, "reason": "ok"})
+        return result
+
+    def budget_note(self, qq: Any) -> str:
+        limit = self._daily_limit()
+        if limit < 0:
+            return "（今天不会再变化）"
+        if limit == 0:
+            return ""
+        daily = self.daily_state(qq)
+        gain_left = max(0.0, limit - float(daily.get("gain", 0.0)))
+        loss_left = max(0.0, limit - float(daily.get("loss", 0.0)))
+        return f"（今天最多还能 +{gain_left:.0f} / -{loss_left:.0f}）"
+
     def observe(self, qq: Any, text: str) -> float:
-        if not self.plugin.cfg.get("favor.enabled", True) or not self.plugin.cfg.get("favor.auto", True) or not qq:
+        """Legacy keyword heuristic; off by default now that the bot decides."""
+        if not self.plugin.cfg.get("favor.enabled", True) or not self.plugin.cfg.get("favor.auto", False) or not qq:
             return self.get(qq)
         score = text_sentiment(text)
         if score == 0:
@@ -184,13 +308,16 @@ class FavorService:
             "有好感": "你对这个人有好感，语气更柔和亲近，愿意多聊两句，可以有一点小关心。",
             "很喜欢": "你很喜欢这个人，语气亲昵、黏人一点，会主动关心、撒娇或用昵称。",
         }[band]
-        return f"【对当前说话人的好感度】{value:.0f}（{band}）。{guidance}"
+        return f"【对当前说话人的好感度】{value:.0f}（{band}）。{guidance}{self.budget_note(qq)}"
 
     def list(self, limit: int = 100) -> List[Dict[str, Any]]:
         rows = self.plugin.sqlite.list_favors(limit)
         for row in rows:
             try:
                 row["band"] = self.band(row.get("qq"))
+                daily = self.daily_state(row.get("qq"))
+                row["daily_gain"] = round(float(daily.get("gain", 0.0)), 2)
+                row["daily_loss"] = round(float(daily.get("loss", 0.0)), 2)
             except Exception:  # noqa: BLE001
                 row["band"] = ""
         return rows

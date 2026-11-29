@@ -370,14 +370,19 @@
       return;
     }
     const table = document.createElement('table');
-    table.innerHTML = '<thead><tr><th>QQ</th><th>好感度</th><th>状态</th><th>更新时间</th><th></th></tr></thead>';
+    table.innerHTML = '<thead><tr><th>QQ</th><th>好感度</th><th>状态</th><th>今日变化</th><th>更新时间</th><th></th></tr></thead>';
     const tbody = document.createElement('tbody');
     rows.forEach((row) => {
       const tr = document.createElement('tr');
+      const value = Math.round((Number(row.value) || 0) * 10) / 10;
+      const gain = Number(row.daily_gain) || 0;
+      const loss = Number(row.daily_loss) || 0;
+      const dailyText = gain || loss ? `+${gain.toFixed(1)} / -${loss.toFixed(1)}` : '—';
       tr.innerHTML = `
         <td class="mono">${esc(row.qq)}</td>
-        <td><input type="number" style="width:90px" value="${esc(row.value)}"></td>
+        <td><input type="number" step="0.1" style="width:90px" value="${esc(value)}"></td>
         <td>${esc(row.band || '')}</td>
+        <td class="muted">${esc(dailyText)}</td>
         <td class="muted">${esc(fmtTime(row.updated))}</td>
         <td><button class="btn small" data-act="favor-save">保存</button></td>`;
       tbody.appendChild(tr);

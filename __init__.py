@@ -639,6 +639,36 @@ class NekoQQPlugin(NekoPluginBase):
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"修改失败: {exc}"))
 
+    @plugin_entry(
+        id="debug_favor",
+        name="调试好感度计算",
+        description="不经过 QQ，直接跑一次 bot 好感度调整（含难度折扣与每日上限）。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "qq": {"type": "string"},
+                "delta": {"type": "number", "default": 0},
+            },
+            "required": ["qq"],
+        },
+        metadata={"agent_hidden": True},
+        timeout=30.0,
+    )
+    async def debug_favor(self, qq: str, delta: float = 0, **_):
+        try:
+            report = self.favor.adjust(str(qq), float(delta))
+            return Ok(
+                {
+                    "report": report,
+                    "value": self.favor.get(str(qq)),
+                    "band": self.favor.band(str(qq)),
+                    "daily": self.favor.daily_state(str(qq)),
+                    "growth_factor": round(self.favor.growth_factor(str(qq)), 4),
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"调试失败: {exc}"))
+
     # -- qzone -------------------------------------------------------------
     @plugin_entry(id="qzone_status", name="QQ空间状态", description="查看QQ空间 cookie、今日发布数与下次时间。", timeout=60.0)
     async def qzone_status(self, **_):

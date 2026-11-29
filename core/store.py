@@ -65,6 +65,14 @@ class Store:
                     updated REAL NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS favor_daily (
+                    qq TEXT NOT NULL,
+                    day TEXT NOT NULL,
+                    gain REAL DEFAULT 0,
+                    loss REAL DEFAULT 0,
+                    PRIMARY KEY (qq, day)
+                );
+
                 CREATE TABLE IF NOT EXISTS kv (
                     k TEXT PRIMARY KEY,
                     v TEXT
@@ -238,6 +246,25 @@ class Store:
         with self._conn() as conn:
             rows = conn.execute("SELECT * FROM favor ORDER BY updated DESC LIMIT ?", (max(1, int(limit)),)).fetchall()
         return [dict(r) for r in rows]
+
+    def get_favor_daily(self, qq: Any, day: str) -> Dict[str, float]:
+        with self._conn() as conn:
+            row = conn.execute("SELECT gain, loss FROM favor_daily WHERE qq=? AND day=?", (str(qq), day)).fetchone()
+        if not row:
+            return {"gain": 0.0, "loss": 0.0}
+        return {"gain": float(row["gain"] or 0.0), "loss": float(row["loss"] or 0.0)}
+
+    def bump_favor_daily(self, qq: Any, day: str, gain: float = 0.0, loss: float = 0.0) -> Dict[str, float]:
+        with self._conn() as conn:
+            row = conn.execute("SELECT gain, loss FROM favor_daily WHERE qq=? AND day=?", (str(qq), day)).fetchone()
+            now_gain = float(row["gain"] if row else 0.0) + max(0.0, float(gain))
+            now_loss = float(row["loss"] if row else 0.0) + max(0.0, float(loss))
+            conn.execute(
+                "INSERT INTO favor_daily(qq, day, gain, loss) VALUES (?,?,?,?) "
+                "ON CONFLICT(qq, day) DO UPDATE SET gain=excluded.gain, loss=excluded.loss",
+                (str(qq), day, now_gain, now_loss),
+            )
+        return {"gain": now_gain, "loss": now_loss}
 
     # -- mail --------------------------------------------------------------
     def mail_seen(self, uid: str) -> bool:

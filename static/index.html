@@ -354,14 +354,17 @@
 
         <div class="card">
           <h3>好感度规则</h3>
-          <p class="hint">每个 QQ 号一个独立好感度，决定回复语气：非常反感 / 不太喜欢 / 普通 / 有好感 / 很喜欢。</p>
+          <p class="hint">每个 QQ 号一个独立好感度，决定回复语气：非常反感 / 不太喜欢 / 普通 / 有好感 / 很喜欢。现在由 bot 在回复末尾附一个隐藏标签决定这次加不加；好感越高，正向增长越慢。</p>
           <div class="grid">
             <label class="switch"><input type="checkbox" data-path="favor.enabled"><span class="track"></span><b>启用好感度</b></label>
-            <label class="switch"><input type="checkbox" data-path="favor.auto"><span class="track"></span><b>根据聊天内容自动微调</b></label>
+            <label class="switch"><input type="checkbox" data-path="favor.bot_decides"><span class="track"></span><b>由 bot 决定是否加减</b></label>
             <label class="field"><span>初始值</span><input type="number" data-path="favor.base"></label>
             <label class="field"><span>最小值</span><input type="number" data-path="favor.min"></label>
             <label class="field"><span>最大值</span><input type="number" data-path="favor.max"></label>
+            <label class="field"><span>单次最多变化（±）</span><input type="number" data-path="favor.max_step"></label>
+            <label class="field"><span>每天每方向上限</span><input type="number" data-path="favor.daily_limit"></label>
           </div>
+          <p class="hint" style="margin-top:10px">每天上限：30 表示今天最多 +30、最多 -30；0 = 不限，-1 = 今天完全不变。手动在列表里改数字不受这个限制。</p>
         </div>
 
         <div class="card">

@@ -92,7 +92,10 @@ DEFAULTS: Dict[str, Any] = {
         "base": 0,
         "min": -100,
         "max": 100,
-        "auto": True,
+        "auto": False,
+        "bot_decides": True,
+        "max_step": 5,
+        "daily_limit": 30,
     },
     "qzone": {
         "enabled": False,

@@ -17,6 +17,7 @@ from ..core.util import (
     split_bubbles,
     strip_marker,
 )
+from ..features.affect import extract_favor_delta
 
 
 class QQBot:
@@ -28,6 +29,7 @@ class QQBot:
         self._stop = asyncio.Event()
         self._simulating = False
         self.last_reply = ""
+        self.last_favor_delta: Optional[float] = None
         self.last_error = ""
         self.stats = {"received": 0, "replied": 0, "silent": 0, "dropped": 0, "errors": 0}
 
@@ -100,13 +102,19 @@ class QQBot:
         }
         before = dict(self.stats)
         self.last_reply = ""
+        self.last_favor_delta = None
         self._simulating = True
         try:
             await self._handle(event)
         finally:
             self._simulating = False
         delta = {key: self.stats[key] - before.get(key, 0) for key in self.stats}
-        return {"reply": self.last_reply, "would_send": bool(self.last_reply), "stats": delta}
+        return {
+            "reply": self.last_reply,
+            "would_send": bool(self.last_reply),
+            "favor_delta": self.last_favor_delta,
+            "stats": delta,
+        }
 
     def _already_seen(self, key: str) -> bool:
         if not key:
@@ -285,14 +293,16 @@ class QQBot:
 
         marker = str(cfg.get("reply.no_reply_marker", "[…]") or "[…]")
         self.plugin.memory.record(chat_type, chat_id, text, qq=qq, name=name, role="user", message_id=message_id)
-        if looks_like_silence(answer, marker):
+        cleaned, favor_delta = extract_favor_delta(answer)
+        self.last_favor_delta = favor_delta
+        if looks_like_silence(cleaned, marker):
             self.stats["silent"] += 1
             if self.plugin.logger:
                 self.plugin.logger.info("neko_qq: model chose silence for %s/%s", chat_type, chat_id)
             self.plugin.mood.observe(text, 0.3)
             return
 
-        cleaned = strip_marker(answer, marker)
+        cleaned = strip_marker(cleaned, marker)
         bubbles = self._make_bubbles(cleaned)
         if not bubbles:
             self.stats["silent"] += 1
@@ -307,7 +317,20 @@ class QQBot:
         if not sent:
             return
         self.stats["replied"] += 1
-        self.plugin.favor.observe(qq, text)
+        if favor_delta is not None:
+            try:
+                report = self.plugin.favor.adjust(qq, favor_delta)
+                if self.plugin.logger:
+                    self.plugin.logger.info(
+                        "neko_qq: favor %s %s -> %s (%s)",
+                        qq,
+                        report.get("before"),
+                        report.get("after"),
+                        report.get("reason"),
+                    )
+            except Exception as exc:  # noqa: BLE001 - favor must never break replies
+                if self.plugin.logger:
+                    self.plugin.logger.warning("neko_qq: favor update failed: %s", exc)
         self.plugin.mood.observe(text, 0.8)
         self.plugin.memory.wake(chat_type, chat_id)
         for bubble, mid in zip(bubbles, sent):
@@ -496,9 +519,10 @@ class QQBot:
                 self.plugin.logger.warning("neko_qq: proactive generation failed: %s", exc)
             return
         marker = str(self.plugin.cfg.get("reply.no_reply_marker", "[…]") or "[…]")
-        if looks_like_silence(answer, marker):
+        cleaned, _favor_delta = extract_favor_delta(answer)
+        if looks_like_silence(cleaned, marker):
             return
-        bubbles = self._make_bubbles(strip_marker(answer, marker))
+        bubbles = self._make_bubbles(strip_marker(cleaned, marker))
         if not bubbles:
             return
         sent = await self._send_bubbles("group", group_id, bubbles)
