@@ -190,12 +190,13 @@ class FavorService:
         return self.plugin.sqlite.get_favor_daily(qq, self._today())
 
     def growth_factor(self, qq: Any) -> float:
-        """Higher favor grows slower; returns 0.05..1.0."""
+        """Higher favor grows slower; returns 0.05..1.0 (square-root curve)."""
         low, high = self._limits()
         span = high - low
         if span <= 0:
             return 1.0
-        return max(0.05, min(1.0, (high - self.get(qq)) / span))
+        remaining = max(0.0, (high - self.get(qq)) / span)
+        return max(0.05, min(1.0, math.sqrt(remaining)))
 
     def adjust(self, qq: Any, raw_delta: float) -> Dict[str, Any]:
         """Apply a bot-decided delta after difficulty and daily caps.
