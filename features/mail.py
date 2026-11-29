@@ -266,7 +266,9 @@ class MailService:
                 if self.plugin.sqlite.mail_seen(uid):
                     skipped_seen += 1
                     continue
-                if not self._matches(row["subject"], row["body"]):
+                # 绑定邮件不强制带收件前缀：否则用户改个主题就收不到验证码回信。
+                intent = BIND_RE.search(row["body"] or "")
+                if not self._matches(row["subject"], row["body"]) and not intent:
                     continue
                 matched += 1
                 gate = self.limit_allowed()
