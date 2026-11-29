@@ -221,6 +221,7 @@
       <input data-pf="model" placeholder="模型名 / host 别名" value="${esc(provider.model || '')}">
       <input data-pf="api_key" type="password" data-secret="1" placeholder="${hasSecret ? '已保存（留空不修改）' : 'API Key'}" value="">
       <input data-pf="max_tokens" type="number" min="16" max="32000" title="最大输出 token" value="${esc(provider.max_tokens || 800)}">
+      <label class="mini-check" title="允许把图片（含引用里的图片）发给这个模型"><input data-pf="vision" type="checkbox"${provider.vision === false ? '' : ' checked'}>看图</label>
       <button class="btn small danger" data-act="provider-remove">删除</button>`;
     return row;
   }
@@ -232,6 +233,7 @@
         return node ? node.value.trim() : '';
       };
       const previous = (draft.models.providers || []).find((p) => p.id === row.dataset.pid) || {};
+      const visionNode = row.querySelector('[data-pf="vision"]');
       return {
         id: row.dataset.pid,
         name: read('name'),
@@ -242,7 +244,7 @@
         temperature: previous.temperature == null ? 0.8 : previous.temperature,
         max_tokens: Math.max(16, asNumber(read('max_tokens'), 800)),
         timeout: previous.timeout == null ? 120 : previous.timeout,
-        vision: Boolean(previous.vision),
+        vision: visionNode ? Boolean(visionNode.checked) : previous.vision !== false,
       };
     });
   }

@@ -620,6 +620,7 @@ class NekoQQPlugin(NekoPluginBase):
                 "name": {"type": "string", "description": "昵称"},
                 "text": {"type": "string", "description": "消息内容"},
                 "at_me": {"type": "boolean", "description": "是否 @ 了机器人"},
+                "reply_id": {"type": "string", "description": "可选：引用消息的 ID，用来测试看图"},
             },
             "required": ["chat_type", "chat_id", "qq", "text"],
         },
@@ -634,13 +635,45 @@ class NekoQQPlugin(NekoPluginBase):
         text: str,
         name: str = "",
         at_me: bool = False,
+        reply_id: str = "",
         **_,
     ):
         try:
-            result = await self.bot.simulate(chat_type, str(chat_id), str(qq), str(name or qq), str(text), bool(at_me))
+            result = await self.bot.simulate(
+                chat_type, str(chat_id), str(qq), str(name or qq), str(text), bool(at_me), str(reply_id or "")
+            )
             return Ok(result)
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"模拟失败: {exc}"))
+
+    @plugin_entry(
+        id="debug_quoted",
+        name="读取被引用的消息",
+        description="按 message_id 读取一条消息，返回其中的文字和图片地址，用来排查“引用图片看不到”的问题。",
+        input_schema={
+            "type": "object",
+            "properties": {"message_id": {"type": "string", "description": "消息 ID"}},
+            "required": ["message_id"],
+        },
+        metadata={"agent_hidden": True},
+        timeout=60.0,
+    )
+    async def debug_quoted(self, message_id: str, **_):
+        try:
+            raw = await self.onebot.get_msg(message_id)
+            payload = raw.get("data") if isinstance(raw, dict) else None
+            message = ""
+            if isinstance(payload, dict):
+                message = payload.get("message") or payload.get("raw_message") or ""
+            parsed = self.bot._extract(message, str(self.onebot.self_id or ""))
+            images = list(parsed.get("images") or [])
+            previews = []
+            for url in images[:2]:
+                data_url = await self.onebot.fetch_image_data_url(url)
+                previews.append({"url": url, "data_url_len": len(data_url)})
+            return Ok({"text": parsed.get("text", ""), "images": previews, "raw": payload if not message else None})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取失败: {exc}"))
 
     # -- mood & favor ------------------------------------------------------
     @plugin_entry(

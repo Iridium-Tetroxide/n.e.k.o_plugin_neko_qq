@@ -72,6 +72,7 @@ class QQBot:
         name: str,
         text: str,
         at_me: bool = False,
+        reply_id: str = "",
     ) -> Dict[str, Any]:
         """Run the reply pipeline against a synthetic OneBot event (no message is sent)."""
         cfg = self.plugin.cfg
@@ -85,6 +86,8 @@ class QQBot:
                 return value
 
         segments: List[Dict[str, Any]] = []
+        if reply_id:
+            segments.append({"type": "reply", "data": {"id": str(reply_id)}})
         if at_me:
             segments.append({"type": "at", "data": {"qq": self_id}})
         segments.append({"type": "text", "data": {"text": text}})
@@ -146,6 +149,7 @@ class QQBot:
         at_me = False
         reply_id = ""
         has_image = False
+        images: List[str] = []
         if isinstance(message, str):
             text_parts.append(message)
         elif isinstance(message, list):
@@ -168,6 +172,9 @@ class QQBot:
                     reply_id = str(data.get("id") or "")
                 elif kind == "image":
                     has_image = True
+                    src = str(data.get("url") or data.get("file") or "")
+                    if src and src not in images and not src.startswith("base64://"):
+                        images.append(src)
                     text_parts.append("[图片]")
                 elif kind in ("face", "mface", "marketface"):
                     text_parts.append("[表情]")
@@ -181,7 +188,7 @@ class QQBot:
         text = re.sub(r"[ \t]+", " ", text).strip()
         if not text and has_image:
             text = "[图片]"
-        return {"text": text, "at_me": at_me, "reply_id": reply_id, "self_id": self_id}
+        return {"text": text, "at_me": at_me, "reply_id": reply_id, "self_id": self_id, "images": images}
 
     # -- access ------------------------------------------------------------
     def access_allowed(self, chat_type: str, chat_id: Any, qq: Any) -> bool:
@@ -212,6 +219,42 @@ class QQBot:
         return any(str(w).lower() in lowered for w in (self.plugin.cfg.get("reply.wake_words", []) or []) if str(w).strip())
 
     # -- main handler ------------------------------------------------------
+    async def _quoted_context(self, reply_id: Any) -> Tuple[str, List[str]]:
+        """Return the text/images of the message this event quotes."""
+        if not reply_id:
+            return "", []
+        try:
+            data = await self.plugin.onebot.get_msg(reply_id)
+        except Exception:  # noqa: BLE001
+            return "", []
+        payload = data.get("data") if isinstance(data, dict) else None
+        message: Any = ""
+        if isinstance(payload, dict):
+            message = payload.get("message") or payload.get("raw_message") or ""
+        elif isinstance(payload, list):
+            message = payload
+        if not message:
+            return "", []
+        parsed = self._extract(message, str(self.plugin.onebot.self_id or ""))
+        text = str(parsed.get("text") or "").strip()
+        if len(text) > 300:
+            text = text[:300] + "…"
+        return text, list(parsed.get("images") or [])
+
+    @staticmethod
+    def _attach_images(messages: List[Dict[str, Any]], data_urls: List[str]) -> List[Dict[str, Any]]:
+        if not data_urls or not messages:
+            return messages
+        for message in reversed(messages):
+            if message.get("role") != "user":
+                continue
+            parts: List[Dict[str, Any]] = [{"type": "text", "text": str(message.get("content") or "")}]
+            for url in data_urls:
+                parts.append({"type": "image_url", "image_url": {"url": url}})
+            message["content"] = parts
+            break
+        return messages
+
     async def _handle(self, event: Dict[str, Any]) -> None:
         cfg = self.plugin.cfg
         chat_type = str(event.get("message_type"))
@@ -230,8 +273,22 @@ class QQBot:
 
         parsed = self._extract(event.get("message", event.get("raw_message", "")), self_id)
         text = parsed["text"]
-        if not text:
+        quoted_text, quoted_images = "", []
+        if parsed.get("reply_id"):
+            quoted_text, quoted_images = await self._quoted_context(parsed["reply_id"])
+        images: List[str] = []
+        for src in list(quoted_images) + list(parsed.get("images") or []):
+            if src and src not in images:
+                images.append(src)
+        images = images[:2]
+        if not text and not quoted_text and not images:
             return
+        gate_text = text or ("[图片]" if images else "")
+        model_text = text
+        if quoted_text:
+            model_text = f"[引用] {quoted_text}\n{text}".strip()
+        if images and not model_text:
+            model_text = "[对方发来了一张图片]"
 
         sender = event.get("sender") or {}
         name = str(sender.get("card") or sender.get("nickname") or qq)
@@ -243,7 +300,7 @@ class QQBot:
             return
         # Email binding codes are handled before the chat allow-list: the code itself
         # proves ownership, and the QQ may not be in the chat whitelist yet.
-        if await self._handle_verify_code(chat_type, chat_id, qq, name, text, parsed["at_me"], message_id):
+        if await self._handle_verify_code(chat_type, chat_id, qq, name, gate_text, parsed["at_me"], message_id):
             return
         if not self.access_allowed(chat_type, chat_id, qq):
             self.stats["dropped"] += 1
@@ -252,22 +309,22 @@ class QQBot:
         if cfg.get("debug.log_messages", True) and self.plugin.logger:
             self.plugin.logger.info(
                 "neko_qq: [%s %s] %s: %s",
-                chat_type, chat_id, name, message_preview(text, 120),
+                chat_type, chat_id, name, message_preview(gate_text, 120),
             )
 
         # Image command is handled before the reply-probability gate.
-        raw_text = text.strip()
+        raw_text = gate_text.strip()
         if raw_text.startswith("/生图") or raw_text.startswith("生图 "):
             await self._handle_image(chat_type, chat_id, qq, name, raw_text, message_id)
             return
 
         # Trigger classification.
-        direct = parsed["at_me"] or self._wake_hit(text)
+        direct = parsed["at_me"] or self._wake_hit(gate_text)
         if parsed["reply_id"]:
             target = self._sent_ids.get(str(parsed["reply_id"]))
             if target and target[1] == str(chat_id):
                 direct = True
-        pref = self._preference_hit(text)
+        pref = self._preference_hit(gate_text)
 
         if direct and cfg.get("reply.at_always", True):
             decision = "direct"
@@ -278,8 +335,8 @@ class QQBot:
 
         if decision == "skip":
             self.stats["silent"] += 1
-            self.plugin.memory.record(chat_type, chat_id, text, qq=qq, name=name, role="user", message_id=message_id)
-            self.plugin.mood.observe(text, 0.4)
+            self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id)
+            self.plugin.mood.observe(gate_text, 0.4)
             return
 
         history = self.plugin.memory.window(chat_type, chat_id)
@@ -288,22 +345,46 @@ class QQBot:
             self.stats["errors"] += 1
             if self.plugin.logger:
                 self.plugin.logger.warning("neko_qq: no model configured, cannot reply")
-            self.plugin.memory.record(chat_type, chat_id, text, qq=qq, name=name, role="user", message_id=message_id)
+            self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id)
             return
 
         system = self.plugin.persona.system_prompt(chat_type, chat_id, qq)
-        messages = self.plugin.persona.reply_messages(chat_type, chat_id, qq, name, text, history)
+        messages = self.plugin.persona.reply_messages(chat_type, chat_id, qq, name, model_text, history)
+        data_urls: List[str] = []
+        if images and cfg.get("reply.see_images", True) and provider.get(
+            "vision", provider.get("type") != "host"
+        ):
+            for src in images:
+                data_url = await self.plugin.onebot.fetch_image_data_url(src)
+                if data_url:
+                    data_urls.append(data_url)
+            if data_urls:
+                self._attach_images(messages, data_urls)
         try:
             answer = await self.plugin.llm.complete(provider, system, messages)
         except Exception as exc:  # noqa: BLE001
-            self.stats["errors"] += 1
-            if self.plugin.logger:
-                self.plugin.logger.warning("neko_qq: model call failed: %s", exc)
-            self.plugin.memory.record(chat_type, chat_id, text, qq=qq, name=name, role="user", message_id=message_id)
-            return
+            if data_urls:
+                # Vision may be unsupported by the chosen model; retry text-only.
+                if self.plugin.logger:
+                    self.plugin.logger.warning("neko_qq: vision call failed, retry text-only: %s", exc)
+                messages = self.plugin.persona.reply_messages(chat_type, chat_id, qq, name, model_text, history)
+                try:
+                    answer = await self.plugin.llm.complete(provider, system, messages)
+                except Exception as exc2:  # noqa: BLE001
+                    self.stats["errors"] += 1
+                    if self.plugin.logger:
+                        self.plugin.logger.warning("neko_qq: model call failed: %s", exc2)
+                    self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id)
+                    return
+            else:
+                self.stats["errors"] += 1
+                if self.plugin.logger:
+                    self.plugin.logger.warning("neko_qq: model call failed: %s", exc)
+                self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id)
+                return
 
         marker = str(cfg.get("reply.no_reply_marker", "[…]") or "[…]")
-        self.plugin.memory.record(chat_type, chat_id, text, qq=qq, name=name, role="user", message_id=message_id)
+        self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id)
         cleaned, favor_delta = extract_favor_delta(answer)
         self.last_favor_delta = favor_delta
         if looks_like_silence(cleaned, marker):
@@ -324,7 +405,13 @@ class QQBot:
                 self.plugin.logger.info("neko_qq: [dry-run] would reply to %s/%s: %s", chat_type, chat_id, bubbles)
             return
 
-        sent = await self._send_bubbles(chat_type, chat_id, bubbles, reply_to=message_id)
+        sent = await self._send_bubbles(
+            chat_type,
+            chat_id,
+            bubbles,
+            reply_to=message_id,
+            at_qq=qq if cfg.get("reply.at_sender", True) else None,
+        )
         if not sent:
             return
         self.stats["replied"] += 1
@@ -373,7 +460,13 @@ class QQBot:
             if not result:
                 return False
             self.plugin.memory.record(chat_type, chat_id, text, qq=qq, name=name, role="user", message_id=message_id)
-            await self._send_bubbles(chat_type, chat_id, [result["text"]], reply_to=message_id)
+            await self._send_bubbles(
+                chat_type,
+                chat_id,
+                [result["text"]],
+                reply_to=message_id,
+                at_qq=qq if self.plugin.cfg.get("reply.at_sender", True) else None,
+            )
             self.plugin.memory.record(chat_type, chat_id, result["text"], role="assistant")
             self.stats["replied"] += 1
             self.last_reply = result["text"]
@@ -394,7 +487,11 @@ class QQBot:
         self.plugin.memory.record(chat_type, chat_id, raw_text, qq=qq, name=name, role="user", message_id=message_id)
         if not prompt:
             await self._send_bubbles(
-                chat_type, chat_id, ["用法：/生图 描述你想要的画面，例如 /生图 白龙娘在雨里散步"], reply_to=message_id
+                chat_type,
+                chat_id,
+                ["用法：/生图 描述你想要的画面，例如 /生图 白龙娘在雨里散步"],
+                reply_to=message_id,
+                at_qq=qq if self.plugin.cfg.get("reply.at_sender", True) else None,
             )
             self.stats["replied"] += 1
             return
@@ -408,7 +505,13 @@ class QQBot:
         except ImageError as exc:
             self.stats["errors"] += 1
             text = f"生图失败：{exc}"
-            sent = await self._send_bubbles(chat_type, chat_id, [text], reply_to=message_id)
+            sent = await self._send_bubbles(
+                chat_type,
+                chat_id,
+                [text],
+                reply_to=message_id,
+                at_qq=qq if self.plugin.cfg.get("reply.at_sender", True) else None,
+            )
             if sent:
                 self.plugin.memory.record(
                     chat_type, chat_id, text, qq="", name=self.plugin.persona.name(), role="assistant", message_id=sent[0]
@@ -418,18 +521,35 @@ class QQBot:
             self.stats["errors"] += 1
             if self.plugin.logger:
                 self.plugin.logger.warning("neko_qq: image generation crashed: %s", exc)
-            await self._send_bubbles(chat_type, chat_id, [f"生图失败：{exc}"], reply_to=message_id)
+            await self._send_bubbles(
+                chat_type,
+                chat_id,
+                [f"生图失败：{exc}"],
+                reply_to=message_id,
+                at_qq=qq if self.plugin.cfg.get("reply.at_sender", True) else None,
+            )
             return
         caption = f"{result['preset']} · 画好啦" if result.get("preset") else "画好啦"
         try:
             resp = await self.plugin.onebot.send_image(
-                chat_type, chat_id, result["bytes"], caption=caption, reply_to=message_id
+                chat_type,
+                chat_id,
+                result["bytes"],
+                caption=caption,
+                reply_to=message_id,
+                at_qq=qq if self.plugin.cfg.get("reply.at_sender", True) else None,
             )
         except Exception as exc:  # noqa: BLE001
             self.stats["errors"] += 1
             if self.plugin.logger:
                 self.plugin.logger.warning("neko_qq: image send failed: %s", exc)
-            await self._send_bubbles(chat_type, chat_id, ["图生成好了，但发送失败，稍后再试"], reply_to=message_id)
+            await self._send_bubbles(
+                chat_type,
+                chat_id,
+                ["图生成好了，但发送失败，稍后再试"],
+                reply_to=message_id,
+                at_qq=qq if self.plugin.cfg.get("reply.at_sender", True) else None,
+            )
             return
         data = resp.get("data") if isinstance(resp.get("data"), dict) else {}
         mid = data.get("message_id") if isinstance(data, dict) else None
@@ -470,6 +590,7 @@ class QQBot:
         *,
         reply_to: Any = None,
         quote: Optional[bool] = None,
+        at_qq: Any = None,
     ) -> List[str]:
         cfg = self.plugin.cfg
         if quote is None:
@@ -489,7 +610,13 @@ class QQBot:
                     await asyncio.sleep(min(delay, 3.0))
             try:
                 if chat_type == "group":
-                    result = await self.plugin.onebot.send_group(chat_id, bubble, reply_to=reply_to if index == 0 else None, quote=quote)
+                    result = await self.plugin.onebot.send_group(
+                        chat_id,
+                        bubble,
+                        reply_to=reply_to if index == 0 else None,
+                        quote=quote,
+                        at_qq=at_qq if index == 0 else None,
+                    )
                 else:
                     result = await self.plugin.onebot.send_private(chat_id, bubble, reply_to=reply_to if index == 0 else None, quote=quote)
                 data = result.get("data") if isinstance(result.get("data"), dict) else {}

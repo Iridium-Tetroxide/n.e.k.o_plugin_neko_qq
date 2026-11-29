@@ -59,6 +59,8 @@ DEFAULTS: Dict[str, Any] = {
         "typing_min": 0.4,
         "typing_max": 1.6,
         "quote": True,
+        "at_sender": True,
+        "see_images": True,
     },
     "proactive": {
         "enabled": False,

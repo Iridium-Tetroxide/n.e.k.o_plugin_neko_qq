@@ -167,7 +167,7 @@ td input, td select { padding: 6px 8px; }
 .list-row.header { color: var(--muted); font-size: 11px; }
 .list-row input, .list-row select { padding: 7px 8px; font-size: 12px; }
 
-#providers-rows .list-row { grid-template-columns: 1.1fr 0.85fr 1.5fr 1.1fr 1.1fr 0.65fr auto; }
+#providers-rows .list-row { grid-template-columns: 1.1fr 0.85fr 1.5fr 1.1fr 1.1fr 0.65fr auto auto; }
 .chat-editor .list-row { grid-template-columns: 1.2fr 1.6fr auto; }
 .policy-editor .list-row { grid-template-columns: 1fr 0.7fr 0.8fr 0.8fr 0.9fr 0.8fr auto; }
 
@@ -245,3 +245,7 @@ pre.log {
 .mem-edit-input { width:100%; box-sizing:border-box; margin-bottom:6px; }
 
 .row.between { justify-content: space-between; align-items: center; }
+
+.mini-check{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);white-space:nowrap}
+.mini-check input{width:auto;margin:0}
+

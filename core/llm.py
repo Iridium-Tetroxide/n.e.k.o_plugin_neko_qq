@@ -189,7 +189,7 @@ class LLMHub:
                 "max_tokens": tokens,
                 "temperature": temp,
                 "system": system or "",
-                "messages": [m for m in messages if m.get("role") in ("user", "assistant")],
+                "messages": self._anthropic_messages(messages),
             }
             headers = {
                 "content-type": "application/json",
@@ -213,6 +213,39 @@ class LLMHub:
         }
         url = openai_endpoint(provider.get("base_url", ""))
         return await self._post_json(url, headers, payload, timeout, purpose)
+
+    @staticmethod
+    def _anthropic_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
+        for message in messages:
+            role = message.get("role")
+            if role not in ("user", "assistant"):
+                continue
+            content = message.get("content")
+            if not isinstance(content, list):
+                out.append({"role": role, "content": content or ""})
+                continue
+            blocks: List[Dict[str, Any]] = []
+            for part in content:
+                if not isinstance(part, dict):
+                    continue
+                if part.get("type") == "text":
+                    blocks.append({"type": "text", "text": str(part.get("text") or "")})
+                elif part.get("type") == "image_url":
+                    url = str((part.get("image_url") or {}).get("url") or "")
+                    if url.startswith("data:") and "," in url:
+                        header, b64 = url.split(",", 1)
+                        media = header[5:].split(";")[0] or "image/jpeg"
+                        blocks.append(
+                            {
+                                "type": "image",
+                                "source": {"type": "base64", "media_type": media, "data": b64},
+                            }
+                        )
+                    elif url:
+                        blocks.append({"type": "text", "text": f"[图片] {url}"})
+            out.append({"role": role, "content": blocks or [{"type": "text", "text": ""}]})
+        return out
 
     async def _post_json(self, url: str, headers: Dict[str, str], payload: Dict[str, Any], timeout, purpose: str, anthropic: bool = False) -> str:
         attempt_payload = dict(payload)

@@ -223,12 +223,21 @@ class OneBotClient:
 
     # -- convenience -------------------------------------------------------
     @staticmethod
-    def _message_payload(text: str, reply_to: Any = None, quote: bool = True, segments=None) -> Any:
+    def _message_payload(
+        text: str,
+        reply_to: Any = None,
+        quote: bool = True,
+        segments=None,
+        at_qq: Any = None,
+    ) -> Any:
         if segments is not None:
             return segments
         parts = []
         if quote and reply_to:
             parts.append({"type": "reply", "data": {"id": str(reply_to)}})
+        if at_qq:
+            parts.append({"type": "at", "data": {"qq": str(at_qq)}})
+            parts.append({"type": "text", "data": {"text": " "}})
         parts.append({"type": "text", "data": {"text": text or ""}})
         return parts
 
@@ -236,9 +245,68 @@ class OneBotClient:
         payload = self._message_payload(text, reply_to, quote)
         return await self.call("send_private_msg", {"user_id": int(user_id), "message": payload, "auto_escape": False})
 
-    async def send_group(self, group_id: Any, text: str, reply_to: Any = None, quote: bool = True) -> Dict[str, Any]:
-        payload = self._message_payload(text, reply_to, quote)
+    async def send_group(
+        self,
+        group_id: Any,
+        text: str,
+        reply_to: Any = None,
+        quote: bool = True,
+        at_qq: Any = None,
+    ) -> Dict[str, Any]:
+        payload = self._message_payload(text, reply_to, quote, at_qq=at_qq)
         return await self.call("send_group_msg", {"group_id": int(group_id), "message": payload, "auto_escape": False})
+
+    async def get_msg(self, message_id: Any) -> Dict[str, Any]:
+        """Fetch a quoted message so its text/images can be seen."""
+        try:
+            mid = int(message_id)
+        except (TypeError, ValueError):
+            return {}
+        result = await self.call("get_msg", {"message_id": mid}, timeout=15)
+        return result if isinstance(result, dict) else {}
+
+    async def fetch_image_data_url(self, url: str, max_side: int = 768) -> str:
+        """Download an image and return a data: URL, optionally downscaled."""
+        url = str(url or "").strip()
+        if not url:
+            return ""
+        if url.startswith("data:"):
+            return url
+        session = self.session
+        own_session = False
+        if session is None or session.closed:
+            session = aiohttp.ClientSession()
+            own_session = True
+        try:
+            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+            async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=20)) as resp:
+                if resp.status >= 400:
+                    return ""
+                raw = await resp.read()
+                mime = (resp.headers.get("Content-Type") or "image/png").split(";")[0].strip()
+        except Exception:  # noqa: BLE001
+            return ""
+        finally:
+            if own_session:
+                await session.close()
+        if not raw or len(raw) > 12 * 1024 * 1024:
+            return ""
+        try:
+            from io import BytesIO
+
+            from PIL import Image  # type: ignore
+
+            image = Image.open(BytesIO(raw))
+            image.thumbnail((max_side, max_side))
+            if image.mode not in ("RGB", "L"):
+                image = image.convert("RGB")
+            buf = BytesIO()
+            image.save(buf, format="JPEG", quality=84)
+            raw = buf.getvalue()
+            mime = "image/jpeg"
+        except Exception:  # noqa: BLE001
+            pass
+        return f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
 
     async def send_image(
         self,
@@ -248,10 +316,14 @@ class OneBotClient:
         caption: str = "",
         reply_to: Any = None,
         quote: bool = True,
+        at_qq: Any = None,
     ) -> Dict[str, Any]:
         parts = []
         if quote and reply_to:
             parts.append({"type": "reply", "data": {"id": str(reply_to)}})
+        if at_qq and chat_type == "group":
+            parts.append({"type": "at", "data": {"qq": str(at_qq)}})
+            parts.append({"type": "text", "data": {"text": " "}})
         parts.append({"type": "image", "data": {"file": "base64://" + base64.b64encode(image).decode("ascii")}})
         if caption:
             parts.append({"type": "text", "data": {"text": caption}})
