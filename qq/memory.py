@@ -131,6 +131,43 @@ class MemoryService:
     def clear(self, scope: str, scope_id: Any) -> None:
         self.plugin.sqlite.clear_memories(scope, str(scope_id))
 
+    def update_note(self, memory_id: int, text: str) -> bool:
+        return bool(self.plugin.sqlite.update_memory(int(memory_id), text))
+
+    def overview(self, limit: int = 1000) -> Dict[str, Any]:
+        """All memories, grouped by the conversation they belong to."""
+        rows = self.plugin.sqlite.list_all_memories(limit)
+        groups: Dict[tuple, Dict[str, Any]] = {}
+        for row in rows:
+            key = (str(row.get("scope") or ""), str(row.get("scope_id") or ""))
+            group = groups.get(key)
+            if group is None:
+                scope_type, scope_id = key
+                if scope_type == "group":
+                    label = f"群 {scope_id}"
+                else:
+                    name = self.plugin.sqlite.latest_name(scope_id)
+                    label = f"QQ {scope_id}" + (f" · {name}" if name else "")
+                group = {
+                    "scope": scope_type,
+                    "scope_id": scope_id,
+                    "label": label,
+                    "count": 0,
+                    "items": [],
+                }
+                groups[key] = group
+            group["count"] += 1
+            group["items"].append(
+                {
+                    "id": row.get("id"),
+                    "text": row.get("text"),
+                    "kind": row.get("kind") or "note",
+                    "ts": row.get("ts"),
+                }
+            )
+        ordered = sorted(groups.values(), key=lambda g: (-int(g.get("count") or 0), g.get("label") or ""))
+        return {"groups": ordered, "count": len(rows)}
+
     # -- prompt blocks -----------------------------------------------------
     def prompt_blocks(self, chat_type: str, chat_id: Any, qq: Any) -> List[str]:
         blocks: List[str] = []

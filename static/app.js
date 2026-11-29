@@ -370,7 +370,7 @@
       return;
     }
     const table = document.createElement('table');
-    table.innerHTML = '<thead><tr><th>QQ</th><th>好感度</th><th>状态</th><th>今日变化</th><th>更新时间</th><th></th></tr></thead>';
+    table.innerHTML = '<thead><tr><th>QQ</th><th>昵称</th><th>好感度</th><th>状态</th><th>今日变化</th><th>更新时间</th><th></th></tr></thead>';
     const tbody = document.createElement('tbody');
     rows.forEach((row) => {
       const tr = document.createElement('tr');
@@ -380,6 +380,7 @@
       const dailyText = gain || loss ? `+${gain.toFixed(1)} / -${loss.toFixed(1)}` : '—';
       tr.innerHTML = `
         <td class="mono">${esc(row.qq)}</td>
+        <td>${esc(row.name || '—')}</td>
         <td><input type="number" step="0.1" style="width:90px" value="${esc(value)}"></td>
         <td>${esc(row.band || '')}</td>
         <td class="muted">${esc(dailyText)}</td>
@@ -886,33 +887,65 @@
     }
   }
 
-  async function actMemList() {
-    const scope = $('#mem-scope').value;
-    const scopeId = $('#mem-scope-id').value.trim();
-    if (!scopeId) { toast('填写群号 / QQ 号', 'err'); return; }
+  let MEMORY_GROUPS = [];
+
+  async function loadMemoryOverview() {
+    const box = $('#mem-groups');
+    if (box && !MEMORY_GROUPS.length) box.innerHTML = '<p class="muted">读取中…</p>';
     try {
-      const result = await runEntry('memory_list', { scope: scope, scope_id: scopeId, limit: 50 }, 45000);
-      const box = $('#mem-rows');
-      const rows = result.rows || [];
-      if (!rows.length) { box.className = 'muted'; box.textContent = '这个范围还没有记忆。'; return; }
-      box.className = '';
-      box.innerHTML = rows.map((row) => (
-        '<div class="feed"><div class="meta">#' + esc(row.id) + ' · ' + esc(row.kind) + ' · ' + esc(fmtTime(row.ts))
-        + '</div><div class="row"><div class="text" style="flex:1">' + esc(row.text) + '</div>'
-        + '<button class="btn small danger" data-act="mem-del" data-id="' + esc(row.id) + '">删除</button></div></div>'
-      )).join('');
+      const data = await runEntry('memory_overview', { limit: 1000 }, 45000);
+      MEMORY_GROUPS = data.groups || [];
+      renderMemoryGroups(data.count);
     } catch (err) {
-      toast('读取失败：' + err.message, 'err');
+      if (box) box.innerHTML = '<p class="muted">读取失败：' + esc(err.message) + '</p>';
     }
   }
 
-  async function actMemDel(id) {
+  function renderMemoryGroups(count) {
+    const box = $('#mem-groups');
+    if (!box) return;
+    text('mem-count', (count || 0) + ' 条 · ' + MEMORY_GROUPS.length + ' 个会话');
+    if (!MEMORY_GROUPS.length) {
+      box.className = 'muted';
+      box.innerHTML = '<p class="muted">还没有长期记忆。</p>';
+      return;
+    }
+    box.className = '';
+    box.innerHTML = MEMORY_GROUPS.map((group, gi) => `
+      <div class="mem-group">
+        <div class="mem-group-head"><b>${esc(group.label)}</b><span class="muted">${esc(group.count)} 条</span></div>
+        ${(group.items || []).map((item) => `
+          <div class="mem-item" data-id="${esc(item.id)}">
+            <div class="mem-text">${esc(item.text)}</div>
+            <div class="row">
+              <span class="muted">#${esc(item.id)} · ${esc(item.kind)} · ${esc(fmtTime(item.ts))}</span>
+              <button class="btn small" data-act="mem-edit" data-id="${esc(item.id)}" data-group="${esc(gi)}">编辑</button>
+            </div>
+          </div>`).join('')}
+      </div>`).join('');
+  }
+
+  function actMemEdit(id, groupIndex) {
+    const group = MEMORY_GROUPS[Number(groupIndex)];
+    const item = ((group && group.items) || []).find((row) => String(row.id) === String(id));
+    const holder = document.querySelector('.mem-item[data-id="' + id + '"] .mem-text');
+    if (!item || !holder) return;
+    holder.innerHTML = '<textarea class="mem-edit-input" rows="3">' + esc(item.text) + '</textarea>'
+      + '<div class="row"><button class="btn small primary" data-act="mem-save" data-id="' + esc(id) + '">保存</button>'
+      + '<button class="btn small" data-act="mem-cancel">取消</button></div>';
+  }
+
+  async function actMemSave(id) {
+    const holder = document.querySelector('.mem-item[data-id="' + id + '"] textarea');
+    const value = holder ? holder.value.trim() : '';
+    if (!value) { toast('记忆内容不能为空', 'err'); return; }
     try {
-      await runEntry('memory_delete', { id: asNumber(id, 0) }, 30000);
-      toast('已删除', 'ok');
-      await actMemList();
+      await runEntry('memory_update', { id: asNumber(id, 0), text: value }, 30000);
+      toast('已保存', 'ok');
+      MEMORY_GROUPS = [];
+      await loadMemoryOverview();
     } catch (err) {
-      toast('删除失败：' + err.message, 'err');
+      toast('保存失败：' + err.message, 'err');
     }
   }
 
@@ -925,22 +958,10 @@
       await runEntry('memory_add', { scope: scope, scope_id: scopeId, text: content, kind: 'manual' }, 30000);
       $('#mem-text').value = '';
       toast('已添加', 'ok');
-      await actMemList();
+      MEMORY_GROUPS = [];
+      await loadMemoryOverview();
     } catch (err) {
       toast('添加失败：' + err.message, 'err');
-    }
-  }
-
-  async function actMemClear() {
-    const scope = $('#mem-scope').value;
-    const scopeId = $('#mem-scope-id').value.trim();
-    if (!scopeId || !window.confirm('确定清空 ' + scopeId + ' 的长期记忆吗？')) return;
-    try {
-      await runEntry('memory_clear', { scope: scope, scope_id: scopeId }, 30000);
-      toast('已清空', 'ok');
-      await actMemList();
-    } catch (err) {
-      toast('清空失败：' + err.message, 'err');
     }
   }
 
@@ -1227,6 +1248,7 @@
     window.scrollTo({ top: 0 });
     if (name === 'chat') loadChats();
     if (name === 'image') loadImageMeta();
+    if (name === 'memory') loadMemoryOverview();
   }
 
   function bind() {
@@ -1293,10 +1315,11 @@
         'favor-save': () => actFavorSave(button),
         'favors-refresh': () => loadState(true),
         'mem-window': actMemWindow,
-        'mem-list': actMemList,
+        'mem-refresh': loadMemoryOverview,
+        'mem-edit': () => actMemEdit(button.dataset.id, button.dataset.group),
+        'mem-save': () => actMemSave(button.dataset.id),
+        'mem-cancel': () => loadMemoryOverview(),
         'mem-add': actMemAdd,
-        'mem-clear': actMemClear,
-        'mem-del': () => actMemDel(button.dataset.id),
         'qzone-status': actQzoneStatus,
         'qzone-feeds': actQzoneFeeds,
         'qzone-generate': actQzoneGenerate,
@@ -1329,6 +1352,10 @@
 
   // ------------------------------------------------------------------ boot
   bind();
+  window.addEventListener('hashchange', () => {
+    const name = (location.hash || '').replace(/^#/, '');
+    if (name && TITLES[name]) showTab(name);
+  });
   setSaveStatus('连接插件…');
   loadState(false);
   window.addEventListener('error', (event) => {

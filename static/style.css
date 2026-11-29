@@ -235,3 +235,13 @@ pre.log {
 .preset-row { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px dashed rgba(148, 163, 184, 0.14); }
 .preset-row:last-child { border-bottom: 0; }
 .preset-row .muted { font-size: 12px; }
+
+/* memory library */
+.mem-group { border:1px solid var(--line); border-radius:12px; margin-bottom:12px; overflow:hidden; }
+.mem-group-head { display:flex; justify-content:space-between; gap:10px; padding:10px 12px; background:var(--panel-2); border-bottom:1px solid var(--line); }
+.mem-item { padding:10px 12px; border-bottom:1px solid var(--line); }
+.mem-item:last-child { border-bottom:0; }
+.mem-text { white-space:pre-wrap; margin-bottom:6px; }
+.mem-edit-input { width:100%; box-sizing:border-box; margin-bottom:6px; }
+
+.row.between { justify-content: space-between; align-items: center; }

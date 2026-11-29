@@ -992,6 +992,22 @@ class NekoQQPlugin(NekoPluginBase):
             return Err(SdkError(f"添加失败: {exc}"))
 
     @plugin_entry(
+        id="memory_overview",
+        name="全部记忆",
+        description="按会话分组返回所有长期记忆，用于设置页默认展示。",
+        input_schema={
+            "type": "object",
+            "properties": {"limit": {"type": "integer"}},
+        },
+        timeout=30.0,
+    )
+    async def memory_overview(self, limit: int = 1000, **_):
+        try:
+            return Ok(self.memory.overview(int(limit)))
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取记忆失败: {exc}"))
+
+    @plugin_entry(
         id="memory_list",
         name="列出记忆",
         description="列出一个群或个人保存的长期记忆。",
@@ -1033,6 +1049,28 @@ class NekoQQPlugin(NekoPluginBase):
             return Ok({"ok": True})
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"删除失败: {exc}"))
+
+    @plugin_entry(
+        id="memory_update",
+        name="编辑记忆",
+        description="改写一条已有记忆的内容。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "id": {"type": "integer"},
+                "text": {"type": "string"},
+            },
+            "required": ["id", "text"],
+        },
+        timeout=30.0,
+    )
+    async def memory_update(self, id: int, text: str, **_):
+        try:
+            if not self.memory.update_note(int(id), text):
+                return Err(SdkError("没有找到这条记忆，或内容为空"))
+            return Ok({"ok": True})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"保存失败: {exc}"))
 
     @plugin_entry(
         id="memory_clear",

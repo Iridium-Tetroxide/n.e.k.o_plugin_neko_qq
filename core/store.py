@@ -253,6 +253,30 @@ class Store:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def list_all_memories(self, limit: int = 1000) -> List[Dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM memories ORDER BY scope, scope_id, ts DESC, id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def update_memory(self, memory_id: int, text: str) -> bool:
+        text = (text or "").strip()
+        if not text:
+            return False
+        with self._conn() as conn:
+            cur = conn.execute("UPDATE memories SET text=? WHERE id=?", (text, int(memory_id)))
+            return cur.rowcount > 0
+
+    def latest_name(self, qq: Any) -> str:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT name FROM messages WHERE qq=? AND name<>'' ORDER BY ts DESC LIMIT 1",
+                (str(qq),),
+            ).fetchone()
+        return str(row["name"]) if row and row["name"] else ""
+
     def delete_memory(self, memory_id: int) -> None:
         with self._conn() as conn:
             conn.execute("DELETE FROM memories WHERE id=?", (int(memory_id),))

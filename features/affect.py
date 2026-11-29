@@ -316,6 +316,7 @@ class FavorService:
         for row in rows:
             try:
                 row["band"] = self.band(row.get("qq"))
+                row["name"] = self.plugin.sqlite.latest_name(row.get("qq"))
                 daily = self.daily_state(row.get("qq"))
                 row["daily_gain"] = round(float(daily.get("gain", 0.0)), 2)
                 row["daily_loss"] = round(float(daily.get("loss", 0.0)), 2)

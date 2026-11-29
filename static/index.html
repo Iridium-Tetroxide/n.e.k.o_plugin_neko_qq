@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>N.E.K.O. QQ 助手 · 设置</title>
-<link rel="stylesheet" href="./style.css">
+<link rel="stylesheet" href="./style.css?v=7">
 </head>
 <body>
 <div id="app">
@@ -371,18 +371,25 @@
         </div>
 
         <div class="card">
-          <h3>手动管理记忆</h3>
-          <div class="row" style="margin-bottom:10px">
-            <select id="mem-scope" style="width:120px"><option value="group">群记忆</option><option value="personal">个人记忆</option></select>
-            <input id="mem-scope-id" type="text" placeholder="群号 / QQ 号" style="width:180px">
-            <button class="btn" data-act="mem-list">列出</button>
-            <button class="btn danger small" data-act="mem-clear">清空这个范围</button>
+          <div class="row between" style="margin-bottom:6px">
+            <h3 style="margin:0">全部记忆</h3>
+            <span class="muted" id="mem-count">读取中…</span>
           </div>
+          <p class="hint">按会话分组显示所有长期记忆，点「编辑」可以直接改内容。手动添加的也会出现在这里。</p>
           <div class="row" style="margin-bottom:10px">
+            <button class="btn" data-act="mem-refresh">刷新</button>
+          </div>
+          <div id="mem-groups" class="muted">读取中…</div>
+        </div>
+
+        <div class="card">
+          <h3>手动添加记忆</h3>
+          <div class="row">
+            <select id="mem-scope" style="width:120px"><option value="group">群记忆</option><option value="personal">个人记忆</option></select>
+            <input id="mem-scope-id" type="text" placeholder="群号 / QQ 号" style="width:160px">
             <input id="mem-text" type="text" placeholder="要记住的内容" style="flex:1;min-width:200px">
             <button class="btn small" data-act="mem-add">添加</button>
           </div>
-          <div id="mem-rows" class="muted">这里会显示记忆条目。</div>
         </div>
       </section>
 
@@ -625,6 +632,6 @@
   </main>
 </div>
 <div id="toasts"></div>
-<script src="./app.js"></script>
+<script src="./app.js?v=7"></script>
 </body>
 </html>
