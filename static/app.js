@@ -398,6 +398,10 @@
   // ---------------------------------------------------------------- chats
   let CHATS = [];
   let ACTIVE_CHAT = null;
+  let CHAT_TIMER = null;
+  let CHAT_LIST_TIMER = null;
+  let CHAT_LAST_KEY = '';
+  let CHAT_BUSY = false;
 
   function clip(value, max) {
     const raw = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
@@ -413,7 +417,7 @@
       && String(chat.chat_id) === String(ACTIVE_CHAT.chat_id);
   }
 
-  async function loadChats() {
+  async function loadChats(silent) {
     const box = $('#chat-list');
     if (box && !CHATS.length) box.innerHTML = '<p class="muted">读取中…</p>';
     try {
@@ -421,7 +425,7 @@
       CHATS = data.chats || [];
       renderChats();
     } catch (err) {
-      if (box) box.innerHTML = '<p class="muted">读取失败：' + esc(err.message) + '</p>';
+      if (box && !silent) box.innerHTML = '<p class="muted">读取失败：' + esc(err.message) + '</p>';
     }
   }
 
@@ -445,34 +449,112 @@
     });
   }
 
+  function chatRowKey(rows) {
+    if (!rows.length) return '0';
+    const last = rows[rows.length - 1];
+    return rows.length + '|' + (last.id == null ? '' : last.id) + '|' + (last.ts || '');
+  }
+
+  function dayLabel(ts) {
+    const d = new Date(Number(ts || 0) * 1000);
+    if (!ts || Number.isNaN(d.getTime())) return '未知日期';
+    const now = new Date();
+    const same = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+    if (same(d, now)) return '今天';
+    const y = new Date(now.getTime() - 86400000);
+    if (same(d, y)) return '昨天';
+    return (d.getMonth() + 1) + '月' + d.getDate() + '日';
+  }
+
+  function renderChatRows(rows) {
+    const log = $('#chat-detail');
+    if (!log) return;
+    log.innerHTML = '';
+    if (!rows.length) {
+      log.innerHTML = '<p class="muted">这个会话还没有可显示的消息。</p>';
+      return;
+    }
+    let lastDay = '';
+    rows.forEach((row) => {
+      const day = dayLabel(row.ts);
+      if (day !== lastDay) {
+        lastDay = day;
+        const sep = document.createElement('div');
+        sep.className = 'day-sep';
+        sep.textContent = day;
+        log.appendChild(sep);
+      }
+      const node = document.createElement('div');
+      node.className = 'msg ' + (row.role === 'assistant' ? 'bot' : 'user');
+      const who = row.role === 'assistant' ? (S && S.persona && S.persona.name) || '机器人' : (row.name || row.qq || '对方');
+      node.innerHTML = `<div class="msg-head"><b>${esc(who)}</b><span>${esc(fmtTime(row.ts))}</span></div><div class="msg-body">${esc(row.text)}</div>`;
+      log.appendChild(node);
+    });
+  }
+
+  async function loadChatMessages(initial) {
+    if (!ACTIVE_CHAT || CHAT_BUSY) return;
+    const head = $('#chat-pane-head');
+    const log = $('#chat-detail');
+    if (!head || !log) return;
+    CHAT_BUSY = true;
+    try {
+      const data = await runEntry('chat_messages', {
+        chat_type: ACTIVE_CHAT.chat_type,
+        chat_id: String(ACTIVE_CHAT.chat_id),
+        limit: 200,
+      }, 60000);
+      const rows = data.rows || [];
+      const key = chatRowKey(rows);
+      const label = chatLabel(ACTIVE_CHAT);
+      if (!initial && key === CHAT_LAST_KEY) {
+        head.textContent = label + ' · ' + rows.length + ' 条 · 实时';
+        return;
+      }
+      const nearBottom = initial || (log.scrollHeight - log.scrollTop - log.clientHeight < 80);
+      const keepTop = initial ? 0 : log.scrollTop;
+      CHAT_LAST_KEY = key;
+      renderChatRows(rows);
+      log.scrollTop = nearBottom ? log.scrollHeight : keepTop;
+      head.textContent = label + ' · ' + rows.length + ' 条 · 实时';
+    } catch (err) {
+      if (initial) {
+        head.textContent = chatLabel(ACTIVE_CHAT);
+        log.innerHTML = '<p class="muted">读取失败：' + esc(err.message) + '</p>';
+      }
+    } finally {
+      CHAT_BUSY = false;
+    }
+  }
+
+  function stopChatTimers() {
+    if (CHAT_TIMER) clearInterval(CHAT_TIMER);
+    if (CHAT_LIST_TIMER) clearInterval(CHAT_LIST_TIMER);
+    CHAT_TIMER = null;
+    CHAT_LIST_TIMER = null;
+  }
+
+  function startChatTimers() {
+    stopChatTimers();
+    CHAT_TIMER = setInterval(() => {
+      if (document.visibilityState === 'visible') loadChatMessages(false);
+    }, 4000);
+    CHAT_LIST_TIMER = setInterval(() => {
+      if (document.visibilityState === 'visible') loadChats(true);
+    }, 12000);
+  }
+
   async function openChat(chatType, chatId) {
     ACTIVE_CHAT = { chat_type: chatType, chat_id: chatId };
+    CHAT_LAST_KEY = '';
     renderChats();
     const head = $('#chat-pane-head');
     const log = $('#chat-detail');
     if (!head || !log) return;
     head.textContent = chatLabel(ACTIVE_CHAT) + ' · 读取中…';
-    try {
-      const data = await runEntry('chat_messages', { chat_type: chatType, chat_id: String(chatId), limit: 100 }, 60000);
-      const rows = data.rows || [];
-      head.textContent = chatLabel(ACTIVE_CHAT) + ' · ' + rows.length + ' 条';
-      log.innerHTML = '';
-      if (!rows.length) {
-        log.innerHTML = '<p class="muted">这个会话还没有可显示的消息。</p>';
-        return;
-      }
-      rows.forEach((row) => {
-        const node = document.createElement('div');
-        node.className = 'msg ' + (row.role === 'assistant' ? 'bot' : 'user');
-        const who = row.role === 'assistant' ? (S && S.persona && S.persona.name) || '机器人' : (row.name || row.qq || '对方');
-        node.innerHTML = `<div class="msg-head"><b>${esc(who)}</b><span>${esc(fmtTime(row.ts))}</span></div><div class="msg-body">${esc(row.text)}</div>`;
-        log.appendChild(node);
-      });
-      log.scrollTop = log.scrollHeight;
-    } catch (err) {
-      head.textContent = chatLabel(ACTIVE_CHAT);
-      log.innerHTML = '<p class="muted">读取失败：' + esc(err.message) + '</p>';
-    }
+    log.innerHTML = '<p class="muted">读取中…</p>';
+    await loadChatMessages(true);
+    startChatTimers();
   }
 
   // ---------------------------------------------------------------- image
@@ -1317,7 +1399,15 @@
       if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
     } catch (err) { /* ignore */ }
     window.scrollTo({ top: 0 });
-    if (name === 'chat') loadChats();
+    if (name === 'chat') {
+      loadChats();
+      if (ACTIVE_CHAT) {
+        loadChatMessages(false);
+        startChatTimers();
+      }
+    } else {
+      stopChatTimers();
+    }
     if (name === 'image') loadImageMeta();
     if (name === 'memory') loadMemoryOverview();
     if (name === 'mail') loadMailBindings();
