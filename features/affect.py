@@ -1,0 +1,196 @@
+"""Mood (global, decaying) and favorability (per QQ number).
+
+Both are intentionally cheap to update: keyword heuristics run on every message,
+while the settings page can overwrite any value by hand.
+"""
+from __future__ import annotations
+
+import math
+import time
+from typing import Any, Dict, List, Optional
+
+from ..core.util import clamp
+
+POSITIVE_WORDS = (
+    "谢谢", "感谢", "喜欢", "爱你", "可爱", "好棒", "厉害", "开心", "高兴", "抱抱", "贴贴",
+    "辛苦", "晚安", "早安", "想你", "陪你", "嘿嘿", "哈哈", "太好", "不错", "优秀", "温柔",
+)
+NEGATIVE_WORDS = (
+    "滚", "傻", "笨", "蠢", "恶心", "讨厌", "闭嘴", "烦死", "去死", "废物", "垃圾", "别说话",
+    "难看", "无聊", "生气", "讨厌你", "不理你", "无语", "服了", "神经",
+)
+
+
+def _count_hits(text: str, words) -> int:
+    return sum(1 for word in words if word in text)
+
+
+def text_sentiment(text: str) -> float:
+    """A small score in roughly [-3, 3]; positive means a pleasant message."""
+    body = text or ""
+    if not body:
+        return 0.0
+    score = 0.0
+    score += min(3, _count_hits(body, POSITIVE_WORDS)) * 0.8
+    score -= min(3, _count_hits(body, NEGATIVE_WORDS)) * 1.2
+    if "！" in body or "!" in body:
+        score *= 1.1
+    if body.count("哈") >= 3:
+        score += 0.6
+    return max(-3.0, min(3.0, score))
+
+
+class MoodService:
+    def __init__(self, plugin):
+        self.plugin = plugin
+        self._cache: Optional[Dict[str, float]] = None
+
+    def _base(self) -> float:
+        return float(self.plugin.cfg.get("mood.base", 60) or 60)
+
+    def _half_life(self) -> float:
+        hours = float(self.plugin.cfg.get("mood.half_life_hours", 12) or 12)
+        return max(0.5, hours) * 3600.0
+
+    def get(self) -> float:
+        if not self.plugin.cfg.get("mood.enabled", True):
+            return self._base()
+        raw = self.plugin.sqlite.get_kv("mood", None)
+        if not isinstance(raw, dict):
+            return self._base()
+        try:
+            value = float(raw.get("value", self._base()))
+            ts = float(raw.get("ts", time.time()))
+        except (TypeError, ValueError):
+            return self._base()
+        elapsed = max(0.0, time.time() - ts)
+        base = self._base()
+        decayed = base + (value - base) * math.pow(0.5, elapsed / self._half_life())
+        return clamp(decayed, 0.0, 100.0)
+
+    def _store(self, value: float) -> None:
+        self.plugin.sqlite.set_kv("mood", {"value": round(clamp(value, 0.0, 100.0), 2), "ts": time.time()})
+
+    def set(self, value: float) -> float:
+        self._store(float(value))
+        return self.get()
+
+    def add(self, delta: float) -> float:
+        return self.set(self.get() + float(delta))
+
+    def observe(self, text: str, weight: float = 1.0) -> float:
+        if not self.plugin.cfg.get("mood.enabled", True):
+            return self.get()
+        delta = text_sentiment(text) * weight
+        if abs(delta) < 0.05:
+            # Gentle drift toward the baseline so the mood is never frozen.
+            base = self._base()
+            delta = (base - self.get()) * 0.01
+        return self.set(self.get() + delta)
+
+    def label(self) -> str:
+        value = self.get()
+        if value < 20:
+            return "很低落"
+        if value < 40:
+            return "有点闷"
+        if value < 60:
+            return "平静"
+        if value < 80:
+            return "开心"
+        return "超级开心"
+
+    def chatty(self) -> float:
+        """0.6..1.4 multiplier used by reply/proactive rolls."""
+        if not self.plugin.cfg.get("mood.enabled", True):
+            return 1.0
+        return clamp(0.6 + self.get() / 100.0 * 0.8, 0.6, 1.4)
+
+    def prompt_line(self) -> str:
+        if not self.plugin.cfg.get("mood.enabled", True):
+            return ""
+        value = self.get()
+        tone = {
+            "很低落": "你现在情绪很低落，说话偏少、偏安静，不要强撑热情。",
+            "有点闷": "你现在情绪有点闷，语气可以淡淡的，偶尔撒娇或叹气。",
+            "平静": "你现在心情平静，正常聊天就好。",
+            "开心": "你现在心情不错，语气轻快一点，可以主动分享一点小事。",
+            "超级开心": "你现在心情非常好，说话活泼、容易笑，也更愿意接话。",
+        }[self.label()]
+        return f"【心情】当前心情值 {value:.0f}/100（{self.label()}）。{tone}"
+
+
+class FavorService:
+    def __init__(self, plugin):
+        self.plugin = plugin
+
+    def _limits(self):
+        low = float(self.plugin.cfg.get("favor.min", -100) or -100)
+        high = float(self.plugin.cfg.get("favor.max", 100) or 100)
+        if high <= low:
+            high = low + 100
+        return low, high
+
+    def get(self, qq: Any) -> float:
+        if not qq:
+            return 0.0
+        value = self.plugin.sqlite.get_favor(qq)
+        if value is None:
+            value = float(self.plugin.cfg.get("favor.base", 0) or 0)
+            if self.plugin.cfg.get("favor.enabled", True):
+                self.plugin.sqlite.set_favor(qq, value)
+        return value
+
+    def set(self, qq: Any, value: float) -> float:
+        low, high = self._limits()
+        value = clamp(float(value), low, high)
+        self.plugin.sqlite.set_favor(qq, value)
+        return value
+
+    def add(self, qq: Any, delta: float) -> float:
+        return self.set(qq, self.get(qq) + float(delta))
+
+    def observe(self, qq: Any, text: str) -> float:
+        if not self.plugin.cfg.get("favor.enabled", True) or not self.plugin.cfg.get("favor.auto", True) or not qq:
+            return self.get(qq)
+        score = text_sentiment(text)
+        if score == 0:
+            delta = 0.02
+        elif score > 0:
+            delta = min(1.5, score * 0.5)
+        else:
+            delta = max(-2.0, score * 0.8)
+        return self.add(qq, delta)
+
+    def band(self, qq: Any) -> str:
+        value = self.get(qq)
+        if value <= -60:
+            return "非常反感"
+        if value <= -20:
+            return "不太喜欢"
+        if value < 20:
+            return "普通"
+        if value < 60:
+            return "有好感"
+        return "很喜欢"
+
+    def tone(self, qq: Any) -> str:
+        value = self.get(qq)
+        band = self.band(qq)
+        guidance = {
+            "非常反感": "你对这个人明显不耐烦，回复要短、冷淡，不要主动延展话题，也不要撒娇。",
+            "不太喜欢": "你对这个人有点疏离，语气平淡客气，不主动开玩笑。",
+            "普通": "你对这个人的态度是普通朋友，自然、礼貌、偶尔搭话。",
+            "有好感": "你对这个人有好感，语气更柔和亲近，愿意多聊两句，可以有一点小关心。",
+            "很喜欢": "你很喜欢这个人，语气亲昵、黏人一点，会主动关心、撒娇或用昵称。",
+        }[band]
+        return f"【对当前说话人的好感度】{value:.0f}（{band}）。{guidance}"
+
+    def list(self, limit: int = 100) -> List[Dict[str, Any]]:
+        rows = self.plugin.sqlite.list_favors(limit)
+        for row in rows:
+            try:
+                row["band"] = self.band(row.get("qq"))
+            except Exception:  # noqa: BLE001
+                row["band"] = ""
+        return rows

@@ -1,0 +1,218 @@
+"""Minimal OneBot 11 WebSocket client (NapCat / LLOneBot compatible)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+import uuid
+from typing import Any, Awaitable, Callable, Dict, Optional
+
+import aiohttp
+
+EventHandler = Callable[[Dict[str, Any]], Awaitable[None]]
+
+
+class OneBotClient:
+    def __init__(self, plugin):
+        self.plugin = plugin
+        self.on_event: Optional[EventHandler] = None
+        self.on_ready: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None
+        self.session: Optional[aiohttp.ClientSession] = None
+        self.ws: Optional[aiohttp.ClientWebSocketResponse] = None
+        self.connected = False
+        self.self_id = ""
+        self.nickname = ""
+        self.last_error = ""
+        self.last_event_at = 0.0
+        self.connected_at = 0.0
+        self.reconnects = 0
+        self._pending: Dict[str, asyncio.Future] = {}
+        self._task: Optional[asyncio.Task] = None
+        self._stop = asyncio.Event()
+        self._send_lock = asyncio.Lock()
+
+    # -- lifecycle ---------------------------------------------------------
+    def start(self) -> None:
+        if self._task and not self._task.done():
+            return
+        self._stop.clear()
+        self._task = asyncio.create_task(self._run(), name="neko_qq_onebot")
+
+    async def stop(self) -> None:
+        self._stop.set()
+        if self.ws is not None and not self.ws.closed:
+            try:
+                await self.ws.close()
+            except Exception:  # noqa: BLE001
+                pass
+        if self._task:
+            self._task.cancel()
+            try:
+                await self._task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+            self._task = None
+        if self.session is not None and not self.session.closed:
+            await self.session.close()
+        self.session = None
+        self.connected = False
+
+    async def restart(self) -> None:
+        await self.stop()
+        self.start()
+
+    def status(self) -> Dict[str, Any]:
+        return {
+            "connected": self.connected,
+            "self_id": self.self_id,
+            "nickname": self.nickname,
+            "last_error": self.last_error,
+            "last_event_at": self.last_event_at,
+            "connected_at": self.connected_at,
+            "reconnects": self.reconnects,
+            "url": self.plugin.cfg.get("bot.onebot_ws", ""),
+        }
+
+    # -- connection loop ---------------------------------------------------
+    async def _run(self) -> None:
+        backoff = 2.0
+        while not self._stop.is_set():
+            url = str(self.plugin.cfg.get("bot.onebot_ws", "") or "").strip()
+            if not url:
+                self.last_error = "未填写 OneBot WebSocket 地址"
+                await asyncio.sleep(5)
+                continue
+            if self.session is None or self.session.closed:
+                self.session = aiohttp.ClientSession()
+            headers = {}
+            token = str(self.plugin.cfg.get("bot.token", "") or "").strip()
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+            try:
+                async with self.session.ws_connect(
+                    url,
+                    headers=headers,
+                    heartbeat=30,
+                    max_msg_size=0,
+                    autoping=True,
+                ) as ws:
+                    self.ws = ws
+                    self.connected = True
+                    self.connected_at = time.time()
+                    self.last_error = ""
+                    backoff = 2.0
+                    await self._on_open()
+                    async for msg in ws:
+                        if msg.type == aiohttp.WSMsgType.TEXT:
+                            await self._handle_text(msg.data)
+                        elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                            break
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:  # noqa: BLE001
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                if self.plugin.logger:
+                    self.plugin.logger.debug("neko_qq: onebot connection error: %s", self.last_error)
+            finally:
+                self.connected = False
+                self.ws = None
+                self._fail_pending("连接已断开")
+            if self._stop.is_set() or not self.plugin.cfg.get("bot.reconnect", True):
+                break
+            self.reconnects += 1
+            await asyncio.sleep(backoff)
+            backoff = min(60.0, backoff * 1.7)
+
+    async def _on_open(self) -> None:
+        try:
+            info = await self.call("get_login_info", {}, timeout=10)
+            if isinstance(info, dict):
+                data = info.get("data") if isinstance(info.get("data"), dict) else info
+                self.self_id = str((data or {}).get("user_id") or "")
+                self.nickname = str((data or {}).get("nickname") or "")
+                if self.self_id:
+                    self.plugin.cfg.set("bot.self_id", self.self_id)
+                    if not int(self.plugin.cfg.get("bot.qq", 0) or 0):
+                        self.plugin.cfg.set("bot.qq", int(self.self_id))
+        except Exception as exc:  # noqa: BLE001
+            self.last_error = f"get_login_info 失败: {exc}"
+        if self.on_ready:
+            try:
+                await self.on_ready({"self_id": self.self_id, "nickname": self.nickname})
+            except Exception as exc:  # noqa: BLE001
+                if self.plugin.logger:
+                    self.plugin.logger.warning("neko_qq: on_ready failed: %s", exc)
+
+    # -- protocol ----------------------------------------------------------
+    async def _handle_text(self, raw: str) -> None:
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            return
+        if not isinstance(payload, dict):
+            return
+        self.last_event_at = time.time()
+        echo = payload.get("echo")
+        if echo and echo in self._pending:
+            future = self._pending.pop(echo)
+            if not future.done():
+                future.set_result(payload)
+            return
+        if payload.get("post_type"):
+            if self.on_event:
+                try:
+                    await self.on_event(payload)
+                except Exception as exc:  # noqa: BLE001
+                    if self.plugin.logger:
+                        self.plugin.logger.exception("neko_qq: event handler failed: %s", exc)
+
+    async def call(self, action: str, params: Optional[Dict[str, Any]] = None, timeout: float = 20.0) -> Dict[str, Any]:
+        if not self.connected or self.ws is None or self.ws.closed:
+            raise RuntimeError("OneBot 未连接，请确认 NapCat/LLOneBot 已启动")
+        echo = uuid.uuid4().hex
+        future: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._pending[echo] = future
+        payload = {"action": action, "params": params or {}, "echo": echo}
+        try:
+            async with self._send_lock:
+                await self.ws.send_str(json.dumps(payload, ensure_ascii=False))
+            result = await asyncio.wait_for(future, timeout=timeout)
+        finally:
+            self._pending.pop(echo, None)
+        status = str(result.get("status") or "")
+        retcode = result.get("retcode", 0)
+        if status == "failed" or (retcode not in (0, None, "0")):
+            raise RuntimeError(f"{action} 失败: {result.get('message') or result.get('wording') or retcode}")
+        return result
+
+    def _fail_pending(self, reason: str) -> None:
+        for echo, future in list(self._pending.items()):
+            if not future.done():
+                future.set_exception(RuntimeError(reason))
+            self._pending.pop(echo, None)
+
+    # -- convenience -------------------------------------------------------
+    @staticmethod
+    def _message_payload(text: str, reply_to: Any = None, quote: bool = True, segments=None) -> Any:
+        if segments is not None:
+            return segments
+        parts = []
+        if quote and reply_to:
+            parts.append({"type": "reply", "data": {"id": str(reply_to)}})
+        parts.append({"type": "text", "data": {"text": text or ""}})
+        return parts
+
+    async def send_private(self, user_id: Any, text: str, reply_to: Any = None, quote: bool = True) -> Dict[str, Any]:
+        payload = self._message_payload(text, reply_to, quote)
+        return await self.call("send_private_msg", {"user_id": int(user_id), "message": payload, "auto_escape": False})
+
+    async def send_group(self, group_id: Any, text: str, reply_to: Any = None, quote: bool = True) -> Dict[str, Any]:
+        payload = self._message_payload(text, reply_to, quote)
+        return await self.call("send_group_msg", {"group_id": int(group_id), "message": payload, "auto_escape": False})
+
+    async def get_cookies(self, domain: str) -> str:
+        result = await self.call("get_cookies", {"domain": domain}, timeout=15)
+        data = result.get("data") if isinstance(result.get("data"), (dict, str)) else result
+        if isinstance(data, dict):
+            return str(data.get("cookies") or "")
+        return str(data or "")

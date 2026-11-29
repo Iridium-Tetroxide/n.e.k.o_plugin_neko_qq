@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N.E.K.O. QQ 助手 · 设置</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">N</div>
+      <div><h1>N.E.K.O. QQ</h1><p>QQ 助手 · 设置</p></div>
+    </div>
+    <nav class="nav" id="nav">
+      <button data-tab="overview" class="active"><span class="ico">◈</span><span>概览</span></button>
+      <button data-tab="connect"><span class="ico">⚡</span><span>连接与权限</span></button>
+      <button data-tab="models"><span class="ico">✦</span><span>模型</span></button>
+      <button data-tab="persona"><span class="ico">☾</span><span>人设</span></button>
+      <button data-tab="reply"><span class="ico">✉</span><span>回复</span></button>
+      <button data-tab="proactive"><span class="ico">◇</span><span>主动回复</span></button>
+      <button data-tab="memory"><span class="ico">▤</span><span>记忆</span></button>
+      <button data-tab="affect"><span class="ico">♡</span><span>心情与好感</span></button>
+      <button data-tab="qzone"><span class="ico">☁</span><span>QQ 空间</span></button>
+      <button data-tab="bili"><span class="ico">▷</span><span>B 站</span></button>
+      <button data-tab="mail"><span class="ico">✜</span><span>QQ 邮箱</span></button>
+      <button data-tab="advanced"><span class="ico">⚙</span><span>高级 / 数据</span></button>
+    </nav>
+    <div class="side-status">
+      <div><span>OneBot</span><b id="side-conn">—</b></div>
+      <div><span>模型</span><b id="side-models">—</b></div>
+      <div><span>心情</span><b id="side-mood">—</b></div>
+    </div>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <h2 id="tab-title">概览</h2>
+      <span class="sub" id="topbar-sub"></span>
+      <button class="btn small" id="btn-reload">刷新状态</button>
+    </header>
+
+    <div class="content">
+
+      <!-- overview -->
+      <section class="tab active" id="tab-overview">
+        <div class="card">
+          <h3>运行开关</h3>
+          <p class="hint">插件总开关关闭后不再连接 OneBot、不回复 QQ、也不会自动发空间或查邮件。</p>
+          <div class="grid">
+            <label class="switch"><input type="checkbox" data-path="enabled"><span class="track"></span><b>启用插件</b></label>
+            <label class="switch"><input type="checkbox" data-path="dry_run"><span class="track"></span><b>演练模式（只生成不发送）</b></label>
+            <label class="switch"><input type="checkbox" data-path="debug.log_messages"><span class="track"></span><b>记录聊天日志</b></label>
+          </div>
+        </div>
+
+        <div class="kpis">
+          <div class="kpi"><div class="label">连接状态</div><div class="value" id="kpi-conn">—</div></div>
+          <div class="kpi"><div class="label">收到 / 已回复</div><div class="value" id="kpi-msg">—</div></div>
+          <div class="kpi"><div class="label">当前心情</div><div class="value" id="kpi-mood">—</div></div>
+          <div class="kpi"><div class="label">今日空间 / B 站</div><div class="value" id="kpi-social">—</div></div>
+          <div class="kpi"><div class="label">今日邮件</div><div class="value" id="kpi-mail">—</div></div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <h3>快速操作</h3>
+          <p class="hint">这些操作立即生效，不需要点底部的保存。</p>
+          <div class="row">
+            <button class="btn" data-act="restart-onebot">重连 OneBot</button>
+            <button class="btn" data-act="qzone-status">刷新空间状态</button>
+            <button class="btn" data-act="bili-status">刷新 B 站状态</button>
+            <button class="btn" data-act="mail-status">刷新邮箱状态</button>
+            <button class="btn" data-act="mail-check">立即查收邮件</button>
+          </div>
+          <div class="notice info" style="margin-top:12px">
+            回复概率、模型路由、主动回复上限等都在左侧对应页面设置，修改后点底部「保存设置」。
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>最近记录</h3>
+          <div class="grid two">
+            <div>
+              <p class="hint">空间动态</p>
+              <div id="recent-qzone" class="muted">暂无</div>
+            </div>
+            <div>
+              <p class="hint">B 站</p>
+              <div id="recent-bili" class="muted">暂无</div>
+            </div>
+          </div>
+          <div class="hr"></div>
+          <p class="hint">邮件</p>
+          <div id="recent-mail" class="muted">暂无</div>
+        </div>
+      </section>
+
+      <!-- connect -->
+      <section class="tab" id="tab-connect">
+        <div class="card">
+          <h3>SnowLuma 一键部署</h3>
+          <p class="hint">
+            SnowLuma 自带 QQ 登录与 OneBot 网关。官方 EULA 要求由你本人下载解压并同意协议，所以这里不代下载、不代解压：
+            装好后填目录，点一次「一键配置并启动」即可自动生成控制台密码、后台启动、读取它自己的 OneBot 地址并填入下面的连接设置。
+            不会预填任何 QQ 号或 token。下载见
+            <a href="https://github.com/SnowLuma/SnowLuma/releases/latest" target="_blank" rel="noreferrer">SnowLuma Releases ↗</a>。
+          </p>
+          <div class="grid two">
+            <label class="field"><span>SnowLuma 目录（含 index.mjs）</span><input id="sl-dir" type="text" placeholder="例如 C:\SnowLuma"></label>
+            <div class="row" style="align-items:flex-end;gap:8px">
+              <button class="btn small" data-act="sl-open-folder">打开目录</button>
+            </div>
+          </div>
+          <div class="row" style="gap:26px;flex-wrap:wrap;margin-top:12px">
+            <label class="switch"><input type="checkbox" data-path="snowluma.auto_start"><span class="track"></span><b>随插件自动启动 SnowLuma</b></label>
+            <label class="switch"><input type="checkbox" data-path="snowluma.auto_connect"><span class="track"></span><b>启动后自动填入 OneBot 地址</b></label>
+          </div>
+          <div class="row" style="margin-top:12px;flex-wrap:wrap">
+            <button class="btn primary" data-act="sl-deploy">一键配置并启动</button>
+            <button class="btn" data-act="sl-start">启动</button>
+            <button class="btn" data-act="sl-stop">停止</button>
+            <button class="btn" data-act="sl-apply">只填入连接</button>
+            <button class="btn" data-act="sl-open-ui">打开 SnowLuma 面板</button>
+            <button class="btn" data-act="sl-password">显示控制台密码</button>
+            <button class="btn danger" data-act="sl-reset">重置密码</button>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <span class="badge" id="sl-badge"><span class="dot" id="sl-dot"></span><span id="sl-text">未检测</span></span>
+            <span class="muted" id="sl-detail"></span>
+          </div>
+          <pre class="log" id="sl-log" style="margin-top:10px;display:none"></pre>
+        </div>
+
+        <div class="card">
+          <h3>OneBot 连接</h3>
+          <p class="hint">填写 NapCat / LLOneBot 的 OneBot 11 正向 WebSocket 地址，例如 ws://127.0.0.1:8089。</p>
+          <div class="grid two">
+            <label class="field"><span>WebSocket 地址</span><input type="text" data-path="bot.onebot_ws" placeholder="ws://127.0.0.1:8089"></label>
+            <label class="field"><span>Access Token（可留空）</span><input type="password" data-path="bot.token" data-secret="1" placeholder="未设置"></label>
+            <label class="field"><span>机器人 QQ（只作显示，登录后自动读取）</span><input type="text" data-path="bot.qq" placeholder="留空自动读取"></label>
+            <label class="switch"><input type="checkbox" data-path="bot.reconnect"><span class="track"></span><b>断线自动重连</b></label>
+          </div>
+          <div class="row" style="margin-top:14px">
+            <span class="badge" id="conn-badge"><span class="dot" id="conn-dot"></span><span id="conn-text">未知</span></span>
+            <span class="muted" id="conn-detail"></span>
+            <span class="spacer"></span>
+            <button class="btn" data-act="restart-onebot">保存并重连</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>权限范围</h3>
+          <p class="hint">主人 QQ 永远被允许。未开启「允许全部」时，只有下面列出的私聊 / 群聊会得到回复。</p>
+          <div class="grid two">
+            <label class="field"><span>主人 QQ</span><input type="text" data-path="access.owner_qq" placeholder="填写你的 QQ 号"></label>
+            <div></div>
+            <label class="switch"><input type="checkbox" data-path="access.allow_all_private"><span class="track"></span><b>允许所有私聊</b></label>
+            <label class="switch"><input type="checkbox" data-path="access.allow_all_groups"><span class="track"></span><b>允许所有群聊</b></label>
+            <label class="field"><span>允许的私聊 QQ</span><textarea data-path="access.allow_private" data-type="list" placeholder="一行一个，或用逗号分隔"></textarea><small>0 表示全部，-1 表示全部禁止（与总开关配合使用）。</small></label>
+            <label class="field"><span>允许的群号</span><textarea data-path="access.allow_groups" data-type="list" placeholder="一行一个，或用逗号分隔"></textarea><small>主动插话也只会在这些群里发生。</small></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>发送测试</h3>
+          <div class="row">
+            <select id="test-chat-type" style="width:130px"><option value="private">私聊</option><option value="group">群聊</option></select>
+            <input id="test-chat-id" type="text" placeholder="QQ 号或群号" style="width:180px">
+            <input id="test-text" type="text" placeholder="要发送的内容" style="flex:1;min-width:180px">
+            <button class="btn" data-act="send-test">发送</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- models -->
+      <section class="tab" id="tab-models">
+        <div class="card">
+          <h3>模型提供方</h3>
+          <p class="hint">支持 OpenAI 兼容接口、Anthropic 接口，以及 N.E.K.O. 宿主的模型通道（host）。保存后可在下面按私聊 / 群聊 / 单个会话路由。</p>
+          <div class="row" style="margin-bottom:10px">
+            <button class="btn small primary" data-act="provider-add">＋ 添加模型</button>
+            <button class="btn small" data-act="import-host">从 N.E.K.O. 导入模型</button>
+            <span class="muted" id="models-hint"></span>
+          </div>
+          <div class="list-editor" id="providers-rows"></div>
+        </div>
+
+        <div class="card">
+          <h3>默认模型路由</h3>
+          <p class="hint">优先顺序：单个会话 → 私聊/群聊默认 → 全局。留空则依次回退；host 类型的 model 要填宿主声明的别名（chat / chat_alt1…）。</p>
+          <div class="grid">
+            <label class="field"><span>全局默认</span><select data-path="models.global" data-role="provider-select"></select></label>
+            <label class="field"><span>私聊默认</span><select data-path="models.private_default" data-role="provider-select"></select></label>
+            <label class="field"><span>群聊默认</span><select data-path="models.group_default" data-role="provider-select"></select></label>
+          </div>
+          <div class="hr"></div>
+          <div class="row">
+            <select id="test-provider" data-role="provider-select" style="max-width:260px"></select>
+            <button class="btn" data-act="test-model">测试这条模型</button>
+            <span class="muted" id="test-model-result"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>按会话指定模型</h3>
+          <p class="hint">这里是最具体的覆盖，优先于所有默认值。一个 QQ 号（私聊）或群号占一行。</p>
+          <div class="grid two">
+            <div>
+              <div class="row" style="margin-bottom:8px"><b>私聊覆盖</b><span class="spacer"></span><button class="btn small" data-act="override-add" data-scope="private">＋ 添加</button></div>
+              <div class="list-editor chat-editor" id="private-overrides"></div>
+            </div>
+            <div>
+              <div class="row" style="margin-bottom:8px"><b>群聊覆盖</b><span class="spacer"></span><button class="btn small" data-act="override-add" data-scope="group">＋ 添加</button></div>
+              <div class="list-editor chat-editor" id="group-overrides"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- persona -->
+      <section class="tab" id="tab-persona">
+        <div class="card">
+          <h3>人设来源</h3>
+          <p class="hint">默认直接使用 N.E.K.O. 当前猫娘的角色卡（characters.json）。也可以关闭并使用下面自定义的人设文本。</p>
+          <label class="switch"><input type="checkbox" data-path="persona.use_host_character"><span class="track"></span><b>使用 N.E.K.O. 当前角色卡</b></label>
+          <div class="grid two" style="margin-top:12px">
+            <label class="field"><span>名字</span><input type="text" data-path="persona.name" placeholder="留空则用角色卡名字"><small>群聊 / 私聊里自称与唤醒都会用到。</small></label>
+            <div></div>
+          </div>
+          <label class="field" style="margin-top:12px"><span>自定义人设</span><textarea data-path="persona.text" data-type="text" rows="10" placeholder="例如：你是 N.E.K.O. 的猫娘助手，说话口语化，偶尔用颜文字……"></textarea><small>关闭「使用 N.E.K.O. 角色卡」后完全使用这段文本。</small></label>
+        </div>
+        <div class="card">
+          <h3>回复风格提示</h3>
+          <p class="hint">好感度、心情、记忆会自动拼进系统提示，不需要写在这里。</p>
+          <div class="notice info">想让回复更短、更口语：可以在回复页把「每条最多字数」调小，「最多气泡数」调成 1～2。想让模型自己决定不说话：保留静默标记「[…]」并在回复概率之外让它自行判断。</div>
+        </div>
+      </section>
+
+      <!-- reply -->
+      <section class="tab" id="tab-reply">
+        <div class="card">
+          <h3>回复概率</h3>
+          <p class="hint">概率只作用于「普通消息」和「命中喜好关键词」的消息。被 @、被回复、命中唤醒词时永远回复（可在下面关闭）。0 表示从不，100 表示必回。</p>
+          <div class="grid two">
+            <label class="field"><span>普通消息回复概率（%）</span><input type="number" min="0" max="100" data-path="reply.normal_chance"></label>
+            <label class="field"><span>命中喜好时回复概率（%）</span><input type="number" min="0" max="100" data-path="reply.preference_chance"></label>
+            <label class="field"><span>喜好关键词</span><textarea data-path="reply.preference_keywords" data-type="list" rows="4" placeholder="一行一个，例如：猫娘、番剧、游戏"></textarea><small>消息包含其中任意一个就算「喜好相关」。</small></label>
+            <label class="field"><span>唤醒词</span><textarea data-path="reply.wake_words" data-type="list" rows="4" placeholder="neko, neko酱, 猫猫"></textarea><small>出现这些词时当作被叫到。</small></label>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <label class="switch"><input type="checkbox" data-path="reply.at_always"><span class="track"></span><b>被 @ / 被回复 / 叫名字时必定回复</b></label>
+            <label class="switch"><input type="checkbox" data-path="reply.quote"><span class="track"></span><b>引用原消息回复</b></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>静默与分段</h3>
+          <p class="hint">模型如果只回复静默标记，本条消息就不发；标记可以改，比如改成「[skip]」。</p>
+          <div class="grid two">
+            <label class="field"><span>静默标记</span><input type="text" data-path="reply.no_reply_marker" placeholder="[…]"><small>只回复这个标记（或标记加标点）时保持沉默。</small></label>
+            <label class="switch"><input type="checkbox" data-path="reply.split_replies"><span class="track"></span><b>按换行拆成多条气泡</b></label>
+            <label class="field"><span>最多气泡数</span><input type="number" min="1" max="10" data-path="reply.max_bubbles"></label>
+            <label class="field"><span>每条最多字数</span><input type="number" min="30" max="2000" data-path="reply.max_chars"><small>超出会截断，按句号优先。</small></label>
+            <label class="field"><span>打字延迟下限（秒）</span><input type="number" step="0.1" min="0" data-path="reply.typing_min"></label>
+            <label class="field"><span>打字延迟上限（秒）</span><input type="number" step="0.1" min="0" data-path="reply.typing_max"></label>
+          </div>
+        </div>
+      </section>
+
+      <!-- proactive -->
+      <section class="tab" id="tab-proactive">
+        <div class="card">
+          <h3>主动插话</h3>
+          <p class="hint">只在「允许的群」里、群最近 30 分钟有人说话、且机器人已经安静足够久时才可能插话。每个群还可以单独设置上限。</p>
+          <label class="switch"><input type="checkbox" data-path="proactive.enabled"><span class="track"></span><b>启用主动回复</b></label>
+          <div class="grid" style="margin-top:12px">
+            <label class="field"><span>插话概率（%）</span><input type="number" min="0" max="100" data-path="proactive.chance"><small>会再乘以心情系数（0.6×～1.4×）。</small></label>
+            <label class="field"><span>机器人安静多少分钟后才插话</span><input type="number" min="1" data-path="proactive.idle_minutes"></label>
+            <label class="field"><span>两次插话最小间隔（分钟）</span><input type="number" min="1" data-path="proactive.min_interval_min"></label>
+            <label class="field"><span>默认每小时上限</span><input type="number" min="0" data-path="proactive.default_max_per_hour"><small>0 = 不限，-1 = 禁止。</small></label>
+            <label class="field"><span>默认每天上限</span><input type="number" min="0" data-path="proactive.default_max_per_day"></label>
+            <label class="field"><span>免打扰开始（点）</span><input type="number" min="0" max="23" data-path="proactive.quiet_start"></label>
+            <label class="field"><span>免打扰结束（点）</span><input type="number" min="0" max="23" data-path="proactive.quiet_end"></label>
+          </div>
+        </div>
+        <div class="card">
+          <h3>指定群的上限</h3>
+          <p class="hint">按群号添加覆盖，未列出的群使用上面的默认值。</p>
+          <div class="row" style="margin-bottom:10px"><button class="btn small" data-act="policy-add">＋ 添加群</button></div>
+          <div class="list-editor policy-editor" id="proactive-groups"></div>
+        </div>
+      </section>
+
+      <!-- memory -->
+      <section class="tab" id="tab-memory">
+        <div class="card">
+          <h3>记忆窗口</h3>
+          <p class="hint">「唤醒后」指机器人上次在这个群里说话之后。两种模式二选一；数字 0 表示全部，-1 表示全部不带。</p>
+          <div class="grid">
+            <label class="field"><span>群聊记忆模式</span><select data-path="group_memory.mode"><option value="messages">按消息条数</option><option value="chars">按字数</option></select></label>
+            <label class="field"><span>最多消息条数（默认 30）</span><input type="number" data-path="group_memory.messages"></label>
+            <label class="field"><span>最多字数（默认 200）</span><input type="number" data-path="group_memory.chars"></label>
+            <label class="field"><span>召回长期记忆条数</span><input type="number" min="0" data-path="group_memory.recall_count"></label>
+            <label class="field"><span>每多少条消息做一次总结</span><input type="number" min="10" data-path="group_memory.summary_every"></label>
+            <label class="switch"><input type="checkbox" data-path="personal_memory.enabled"><span class="track"></span><b>启用个人记忆（按 QQ 号跨会话共享）</b></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>预览窗口</h3>
+          <div class="row">
+            <select id="mem-chat-type" style="width:120px"><option value="group">群聊</option><option value="private">私聊</option></select>
+            <input id="mem-chat-id" type="text" placeholder="群号 / QQ 号" style="width:180px">
+            <button class="btn" data-act="mem-window">查看会带进模型的记录</button>
+            <span class="muted" id="mem-window-info"></span>
+          </div>
+          <pre class="log" id="mem-window" style="display:none"></pre>
+        </div>
+
+        <div class="card">
+          <h3>手动管理记忆</h3>
+          <div class="row" style="margin-bottom:10px">
+            <select id="mem-scope" style="width:120px"><option value="group">群记忆</option><option value="personal">个人记忆</option></select>
+            <input id="mem-scope-id" type="text" placeholder="群号 / QQ 号" style="width:180px">
+            <button class="btn" data-act="mem-list">列出</button>
+            <button class="btn danger small" data-act="mem-clear">清空这个范围</button>
+          </div>
+          <div class="row" style="margin-bottom:10px">
+            <input id="mem-text" type="text" placeholder="要记住的内容" style="flex:1;min-width:200px">
+            <button class="btn small" data-act="mem-add">添加</button>
+          </div>
+          <div id="mem-rows" class="muted">这里会显示记忆条目。</div>
+        </div>
+      </section>
+
+      <!-- affect -->
+      <section class="tab" id="tab-affect">
+        <div class="card">
+          <h3>心情值</h3>
+          <p class="hint">心情会随时间朝基准值回落，影响语气、主动插话和回复长度。</p>
+          <div class="grid">
+            <label class="switch"><input type="checkbox" data-path="mood.enabled"><span class="track"></span><b>启用心情</b></label>
+            <label class="field"><span>基准值（0-100）</span><input type="number" min="0" max="100" data-path="mood.base"></label>
+            <label class="field"><span>半衰期（小时）</span><input type="number" step="0.5" min="0.5" data-path="mood.half_life_hours"></label>
+          </div>
+          <div class="hr"></div>
+          <div class="row">
+            <input type="range" id="mood-slider" min="0" max="100" step="1" style="flex:1">
+            <b id="mood-value" style="width:44px;text-align:right">—</b>
+            <button class="btn" data-act="mood-set">设为这个值</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>好感度规则</h3>
+          <p class="hint">每个 QQ 号一个独立好感度，决定回复语气：非常反感 / 不太喜欢 / 普通 / 有好感 / 很喜欢。</p>
+          <div class="grid">
+            <label class="switch"><input type="checkbox" data-path="favor.enabled"><span class="track"></span><b>启用好感度</b></label>
+            <label class="switch"><input type="checkbox" data-path="favor.auto"><span class="track"></span><b>根据聊天内容自动微调</b></label>
+            <label class="field"><span>初始值</span><input type="number" data-path="favor.base"></label>
+            <label class="field"><span>最小值</span><input type="number" data-path="favor.min"></label>
+            <label class="field"><span>最大值</span><input type="number" data-path="favor.max"></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>好感度列表</h3>
+          <p class="hint">直接改数字后点该行的「保存」。也可以手动给一个 QQ 增加好感度。</p>
+          <div class="row" style="margin-bottom:10px">
+            <input id="favor-qq" type="text" placeholder="QQ 号" style="width:170px">
+            <input id="favor-delta" type="number" placeholder="增减值，例如 10" style="width:170px">
+            <button class="btn small" data-act="favor-add">增减</button>
+            <button class="btn small" data-act="favors-refresh">刷新列表</button>
+          </div>
+          <div id="favors-rows"></div>
+        </div>
+      </section>
+
+      <!-- qzone -->
+      <section class="tab" id="tab-qzone">
+        <div class="card">
+          <h3>QQ 空间</h3>
+          <p class="hint">优先使用 OneBot 的 get_cookies 自动取空间凭证；取不到时使用下面手动填写的 Cookie。</p>
+          <label class="switch"><input type="checkbox" data-path="qzone.enabled"><span class="track"></span><b>启用自动发动态</b></label>
+          <div class="grid" style="margin-top:12px">
+            <label class="switch"><input type="checkbox" data-path="qzone.use_onebot_cookies"><span class="track"></span><b>使用 OneBot Cookie</b></label>
+            <label class="field"><span>QQ 号（uin）</span><input type="text" data-path="qzone.uin"></label>
+            <label class="field"><span>skey</span><input type="password" data-path="qzone.skey" data-secret="1" placeholder="未设置"></label>
+            <label class="field"><span>p_skey</span><input type="password" data-path="qzone.p_skey" data-secret="1" placeholder="未设置"></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>发布节奏</h3>
+          <div class="grid">
+            <label class="field"><span>每天最多几条</span><input type="number" min="0" data-path="qzone.daily_posts"><small>0 = 不限，-1 = 不自动发。</small></label>
+            <label class="field"><span>时间窗开始（点）</span><input type="number" min="0" max="23" data-path="qzone.post_start"></label>
+            <label class="field"><span>时间窗结束（点）</span><input type="number" min="0" max="23" data-path="qzone.post_end"></label>
+            <label class="field"><span>两条之间最少间隔（分钟）</span><input type="number" min="0" data-path="qzone.min_gap_min"></label>
+            <label class="field"><span>最少字数</span><input type="number" min="0" data-path="qzone.min_chars"></label>
+            <label class="field"><span>最多字数</span><input type="number" min="0" data-path="qzone.max_chars"></label>
+            <label class="switch"><input type="checkbox" data-path="qzone.read_feeds"><span class="track"></span><b>主动看好友动态</b></label>
+            <label class="field"><span>看多少条</span><input type="number" min="1" max="40" data-path="qzone.feed_count"></label>
+            <label class="switch"><input type="checkbox" data-path="qzone.notify_owner"><span class="track"></span><b>发布后通知主人</b></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>立即操作</h3>
+          <div class="row">
+            <button class="btn" data-act="qzone-status">查看状态</button>
+            <input id="qzone-feeds-uin" type="text" placeholder="看谁的动态（留空=自己）" style="width:180px">
+            <button class="btn" data-act="qzone-feeds">读取动态</button>
+            <button class="btn" data-act="qzone-generate">让模型写一条</button>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <textarea id="qzone-content" placeholder="要发布的动态内容…" style="flex:1"></textarea>
+            <button class="btn primary" data-act="qzone-post">发布动态</button>
+          </div>
+          <pre class="log" id="qzone-result" style="display:none"></pre>
+          <div class="hr"></div>
+          <p class="hint">最近动态</p>
+          <div id="qzone-recent" class="muted">暂无</div>
+        </div>
+      </section>
+
+      <!-- bili -->
+      <section class="tab" id="tab-bili">
+        <div class="card">
+          <h3>B 站账号</h3>
+          <p class="hint">从浏览器登录 B 站后复制 Cookie 里的 SESSDATA、bili_jct、buvid3。只读浏览只需要 SESSDATA。</p>
+          <label class="switch"><input type="checkbox" data-path="bili.enabled"><span class="track"></span><b>启用 B 站功能</b></label>
+          <div class="grid two" style="margin-top:12px">
+            <label class="field"><span>SESSDATA</span><input type="password" data-path="bili.sessdata" data-secret="1" placeholder="未设置"></label>
+            <label class="field"><span>bili_jct</span><input type="password" data-path="bili.bili_jct" data-secret="1" placeholder="可选，点赞/评论需要"></label>
+            <label class="field"><span>buvid3</span><input type="text" data-path="bili.buvid3" placeholder="可选"></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>刷视频节奏</h3>
+          <div class="grid">
+            <label class="switch"><input type="checkbox" data-path="bili.auto_browse"><span class="track"></span><b>自动刷视频</b></label>
+            <label class="field"><span>间隔小时</span><input type="number" min="1" data-path="bili.interval_hours"></label>
+            <label class="field"><span>每天最多几次</span><input type="number" min="0" data-path="bili.max_runs_per_day"><small>0 = 不限，-1 = 禁止。</small></label>
+            <label class="field"><span>每次看几个</span><input type="number" min="1" max="10" data-path="bili.per_run"></label>
+            <label class="field"><span>关键词（优先搜索）</span><textarea data-path="bili.keywords" data-type="list" rows="3" placeholder="一行一个"></textarea></label>
+            <label class="switch"><input type="checkbox" data-path="bili.like"><span class="track"></span><b>点赞</b></label>
+            <label class="switch"><input type="checkbox" data-path="bili.comment"><span class="track"></span><b>让模型写评论</b></label>
+            <label class="field"><span>每天最多评论几条</span><input type="number" min="0" data-path="bili.max_comments_per_day"></label>
+            <label class="switch"><input type="checkbox" data-path="bili.notify_owner"><span class="track"></span><b>操作后通知主人</b></label>
+          </div>
+          <div class="row" style="margin-top:14px">
+            <button class="btn" data-act="bili-status">查看状态</button>
+            <button class="btn primary" data-act="bili-run">立即刷一轮</button>
+            <span class="muted" id="bili-result"></span>
+          </div>
+          <div class="hr"></div>
+          <p class="hint">最近记录</p>
+          <div id="bili-recent" class="muted">暂无</div>
+        </div>
+      </section>
+
+      <!-- mail -->
+      <section class="tab" id="tab-mail">
+        <div class="card">
+          <h3>QQ 邮箱</h3>
+          <p class="hint">需要 QQ 邮箱设置里开启 IMAP/SMTP，并使用「授权码」而不是登录密码。只处理标题或正文以指定前缀开头的邮件。</p>
+          <label class="switch"><input type="checkbox" data-path="mail.enabled"><span class="track"></span><b>启用邮箱查收</b></label>
+          <div class="grid two" style="margin-top:12px">
+            <label class="field"><span>邮箱地址</span><input type="text" data-path="mail.address" placeholder="xxxx@qq.com"></label>
+            <label class="field"><span>授权码</span><input type="password" data-path="mail.auth_code" data-secret="1" placeholder="未设置"></label>
+            <label class="field"><span>IMAP 服务器</span><input type="text" data-path="mail.imap_host"></label>
+            <label class="field"><span>IMAP 端口</span><input type="number" data-path="mail.imap_port"></label>
+            <label class="field"><span>SMTP 服务器</span><input type="text" data-path="mail.smtp_host"></label>
+            <label class="field"><span>SMTP 端口</span><input type="number" data-path="mail.smtp_port"></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>过滤与读取</h3>
+          <div class="grid two">
+            <label class="field"><span>邮件前缀</span><input type="text" data-path="mail.prefix" placeholder="[to-neko]"><small>标题或正文开头必须包含这段内容，防止垃圾邮件。</small></label>
+            <label class="field"><span>检查间隔（分钟）</span><input type="number" min="1" data-path="mail.poll_minutes"></label>
+            <label class="field"><span>最多读多少字标题</span><input type="number" data-path="mail.max_title_chars"><small>0 = 全读，-1 = 不读。</small></label>
+            <label class="field"><span>最多读多少字正文</span><input type="number" data-path="mail.max_body_chars"><small>0 = 全读，-1 = 不读。</small></label>
+          </div>
+          <div class="hr"></div>
+          <p class="hint">限速（0 = 不限，-1 = 禁止；达到上限就暂停读取）</p>
+          <div class="grid">
+            <label class="field"><span>每 10 分钟最多</span><input type="number" data-path="mail.limits.10m"></label>
+            <label class="field"><span>每小时最多</span><input type="number" data-path="mail.limits.1h"></label>
+            <label class="field"><span>每 5 小时最多</span><input type="number" data-path="mail.limits.5h"></label>
+            <label class="field"><span>每天最多</span><input type="number" data-path="mail.limits.1d"></label>
+          </div>
+          <div class="notice info" style="margin-top:12px" id="mail-limit-note">限速状态会在刷新后显示。</div>
+        </div>
+
+        <div class="card">
+          <h3>自动回复</h3>
+          <label class="switch"><input type="checkbox" data-path="mail.auto_reply"><span class="track"></span><b>对符合前缀的邮件自动回复</b></label>
+          <div class="grid" style="margin-top:10px">
+            <label class="field"><span>回复模板（留空则由模型生成）</span><textarea data-path="mail.auto_reply_template" rows="5" placeholder="收到你的邮件啦～&#10;---&#10;{body}"></textarea><small>占位符：{sender} {subject} {body} {name}</small></label>
+            <label class="switch"><input type="checkbox" data-path="mail.mark_seen"><span class="track"></span><b>读完后标记为已读</b></label>
+            <label class="switch"><input type="checkbox" data-path="mail.notify_owner"><span class="track"></span><b>处理后在 QQ 通知主人</b></label>
+            <label class="switch"><input type="checkbox" data-path="mail.notify_neko"><span class="track"></span><b>把摘要推给 N.E.K.O. 主界面</b></label>
+          </div>
+          <div class="row" style="margin-top:14px">
+            <button class="btn" data-act="mail-status">查看状态</button>
+            <button class="btn primary" data-act="mail-check">立即查收</button>
+            <span class="muted" id="mail-result"></span>
+          </div>
+          <div class="hr"></div>
+          <p class="hint">最近邮件</p>
+          <div id="mail-recent" class="muted">暂无</div>
+        </div>
+      </section>
+
+      <!-- advanced -->
+      <section class="tab" id="tab-advanced">
+        <div class="card">
+          <h3>运行信息</h3>
+          <div class="grid two">
+            <div class="field"><span>数据目录</span><div class="mono muted" id="data-dir">—</div></div>
+            <div class="field"><span>OneBot</span><div class="muted" id="adv-onebot">—</div></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>维护</h3>
+          <div class="row">
+            <button class="btn" data-act="restart-onebot">重连 OneBot</button>
+            <button class="btn danger" id="btn-reset">恢复全部默认设置</button>
+          </div>
+          <div class="notice warn" style="margin-top:12px">恢复默认会覆盖模型列表、Cookie、授权码等全部设置，但不会删除数据库里的聊天记录、记忆和好感度。</div>
+        </div>
+        <div class="card">
+          <h3>不上 QQ 先试跑</h3>
+          <p class="hint">模拟一条 QQ 消息，完整跑一遍权限 → 概率 → 人设/记忆 → 模型 → 静默标记，不会真的发送。</p>
+          <div class="grid two">
+            <label class="field"><span>会话类型</span>
+              <select id="sim-type"><option value="private">私聊</option><option value="group">群聊</option></select>
+            </label>
+            <div class="field"><span>群号 / QQ 号</span><input id="sim-chat" type="text" placeholder="群号或对方 QQ 号"></div>
+            <div class="field"><span>发送者 QQ</span><input id="sim-qq" type="text" placeholder="留空则同会话号"></div>
+            <div class="field"><span>昵称</span><input id="sim-name" type="text" placeholder="昵称"></div>
+          </div>
+          <div class="field"><span>消息内容</span><textarea id="sim-text" rows="2" placeholder="说点什么"></textarea></div>
+          <div class="row">
+            <label class="switch"><input type="checkbox" id="sim-at"><span class="track"></span><b>@ 了机器人</b></label>
+            <button class="btn" data-act="simulate">模拟一次</button>
+          </div>
+          <pre class="log" id="sim-result">—</pre>
+        </div>
+        <div class="card">
+          <h3>当前配置（只读）</h3>
+          <p class="hint">排查问题时可以复制这段 JSON，密钥已打码。</p>
+          <pre class="log" id="config-dump">—</pre>
+        </div>
+      </section>
+
+    </div>
+
+    <div class="savebar">
+      <span class="status" id="save-status">加载中…</span>
+      <span class="spacer"></span>
+      <button class="btn ghost" data-act="reset">恢复默认</button>
+      <button class="btn primary" id="btn-save">保存设置</button>
+    </div>
+  </main>
+</div>
+<div id="toasts"></div>
+<script src="./app.js"></script>
+</body>
+</html>

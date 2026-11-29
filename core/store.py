@@ -1,0 +1,361 @@
+"""SQLite persistence: messages, memories, favorability and every rate counter."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+
+def _day_start(ts: Optional[float] = None) -> float:
+    dt = datetime.fromtimestamp(ts if ts is not None else time.time())
+    return dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+class Store:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+
+    @contextmanager
+    def _conn(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(self.path), timeout=15)
+        conn.row_factory = sqlite3.Row
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+    def init(self) -> None:
+        with self._conn() as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chat_type TEXT NOT NULL,
+                    chat_id TEXT NOT NULL,
+                    qq TEXT DEFAULT '',
+                    name TEXT DEFAULT '',
+                    text TEXT DEFAULT '',
+                    role TEXT DEFAULT 'user',
+                    message_id TEXT DEFAULT '',
+                    ts REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_type, chat_id, ts);
+                CREATE INDEX IF NOT EXISTS idx_messages_qq ON messages(qq, ts);
+
+                CREATE TABLE IF NOT EXISTS memories (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    scope TEXT NOT NULL,
+                    scope_id TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    kind TEXT DEFAULT 'note',
+                    ts REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_memories_scope ON memories(scope, scope_id, ts);
+
+                CREATE TABLE IF NOT EXISTS favor (
+                    qq TEXT PRIMARY KEY,
+                    value REAL DEFAULT 0,
+                    updated REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS kv (
+                    k TEXT PRIMARY KEY,
+                    v TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS mail_seen (
+                    uid TEXT PRIMARY KEY,
+                    ts REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS mail_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    uid TEXT DEFAULT '',
+                    sender TEXT DEFAULT '',
+                    subject TEXT DEFAULT '',
+                    replied INTEGER DEFAULT 0,
+                    ts REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS qzone_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    content TEXT DEFAULT '',
+                    tid TEXT DEFAULT '',
+                    ts REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS bili_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    action TEXT DEFAULT '',
+                    bvid TEXT DEFAULT '',
+                    detail TEXT DEFAULT '',
+                    ts REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS proactive_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    group_id TEXT DEFAULT '',
+                    ts REAL NOT NULL
+                );
+                """
+            )
+
+    # -- messages ----------------------------------------------------------
+    def add_message(
+        self,
+        chat_type: str,
+        chat_id: Any,
+        text: str,
+        qq: Any = "",
+        name: str = "",
+        role: str = "user",
+        message_id: Any = "",
+        ts: Optional[float] = None,
+    ) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO messages(chat_type, chat_id, qq, name, text, role, message_id, ts) VALUES (?,?,?,?,?,?,?,?)",
+                (chat_type, str(chat_id), str(qq or ""), name or "", text or "", role, str(message_id or ""), ts or time.time()),
+            )
+
+    def recent_messages(self, chat_type: str, chat_id: Any, limit: int = 50) -> List[Dict[str, Any]]:
+        limit = max(1, min(500, int(limit)))
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM (SELECT * FROM messages WHERE chat_type=? AND chat_id=? ORDER BY ts DESC, id DESC LIMIT ?) ORDER BY ts ASC, id ASC",
+                (chat_type, str(chat_id), limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def messages_after(self, chat_type: str, chat_id: Any, ts: float, limit: int = 200) -> List[Dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM messages WHERE chat_type=? AND chat_id=? AND ts>? ORDER BY ts ASC, id ASC LIMIT ?",
+                (chat_type, str(chat_id), float(ts), max(1, int(limit))),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def user_messages(self, qq: Any, limit: int = 10) -> List[Dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM messages WHERE qq=? AND role='user' ORDER BY ts DESC, id DESC LIMIT ?",
+                (str(qq), max(1, int(limit))),
+            ).fetchall()
+        return [dict(r) for r in reversed(rows)]
+
+    def count_messages(self, chat_type: Optional[str] = None, chat_id: Any = None) -> int:
+        with self._conn() as conn:
+            if chat_type is None:
+                row = conn.execute("SELECT COUNT(*) AS n FROM messages").fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS n FROM messages WHERE chat_type=? AND chat_id=?",
+                    (chat_type, str(chat_id)),
+                ).fetchone()
+        return int(row["n"]) if row else 0
+
+    def last_bot_message(self, chat_type: str, chat_id: Any) -> Optional[Dict[str, Any]]:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM messages WHERE chat_type=? AND chat_id=? AND role='assistant' ORDER BY ts DESC LIMIT 1",
+                (chat_type, str(chat_id)),
+            ).fetchone()
+        return dict(row) if row else None
+
+    # -- memories ----------------------------------------------------------
+    def add_memory(self, scope: str, scope_id: Any, text: str, kind: str = "note") -> int:
+        text = (text or "").strip()
+        if not text:
+            return 0
+        with self._conn() as conn:
+            cur = conn.execute(
+                "INSERT INTO memories(scope, scope_id, text, kind, ts) VALUES (?,?,?,?,?)",
+                (scope, str(scope_id), text, kind, time.time()),
+            )
+            return int(cur.lastrowid or 0)
+
+    def list_memories(self, scope: str, scope_id: Any, limit: int = 50) -> List[Dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM memories WHERE scope=? AND scope_id=? ORDER BY ts DESC, id DESC LIMIT ?",
+                (scope, str(scope_id), max(1, int(limit))),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_memory(self, memory_id: int) -> None:
+        with self._conn() as conn:
+            conn.execute("DELETE FROM memories WHERE id=?", (int(memory_id),))
+
+    def clear_memories(self, scope: str, scope_id: Any) -> None:
+        with self._conn() as conn:
+            conn.execute("DELETE FROM memories WHERE scope=? AND scope_id=?", (scope, str(scope_id)))
+
+    def all_memory_scopes(self, scope: str) -> List[Dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT scope_id, COUNT(*) AS n FROM memories WHERE scope=? GROUP BY scope_id ORDER BY n DESC",
+                (scope,),
+            ).fetchall()
+        return [{"scope_id": str(r["scope_id"]), "count": int(r["n"])} for r in rows]
+
+    # -- kv ---------------------------------------------------------------
+    def get_kv(self, key: str, default: Any = None) -> Any:
+        with self._conn() as conn:
+            row = conn.execute("SELECT v FROM kv WHERE k=?", (key,)).fetchone()
+        if not row or row["v"] is None:
+            return default
+        try:
+            return json.loads(row["v"])
+        except Exception:  # noqa: BLE001
+            return default
+
+    def set_kv(self, key: str, value: Any) -> None:
+        payload = json.dumps(value, ensure_ascii=False)
+        with self._conn() as conn:
+            conn.execute("INSERT INTO kv(k, v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (key, payload))
+
+    # -- favor -------------------------------------------------------------
+    def get_favor(self, qq: Any) -> Optional[float]:
+        with self._conn() as conn:
+            row = conn.execute("SELECT value FROM favor WHERE qq=?", (str(qq),)).fetchone()
+        return float(row["value"]) if row else None
+
+    def set_favor(self, qq: Any, value: float) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO favor(qq, value, updated) VALUES (?,?,?) ON CONFLICT(qq) DO UPDATE SET value=excluded.value, updated=excluded.updated",
+                (str(qq), float(value), time.time()),
+            )
+
+    def list_favors(self, limit: int = 100) -> List[Dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM favor ORDER BY updated DESC LIMIT ?", (max(1, int(limit)),)).fetchall()
+        return [dict(r) for r in rows]
+
+    # -- mail --------------------------------------------------------------
+    def mail_seen(self, uid: str) -> bool:
+        with self._conn() as conn:
+            row = conn.execute("SELECT 1 FROM mail_seen WHERE uid=?", (uid,)).fetchone()
+        return bool(row)
+
+    def mark_mail_seen(self, uid: str) -> None:
+        with self._conn() as conn:
+            conn.execute("INSERT OR IGNORE INTO mail_seen(uid, ts) VALUES (?,?)", (uid, time.time()))
+
+    def log_mail(self, uid: str, sender: str, subject: str, replied: bool = False) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO mail_log(uid, sender, subject, replied, ts) VALUES (?,?,?,?,?)",
+                (uid, sender or "", subject or "", 1 if replied else 0, time.time()),
+            )
+
+    def count_mail(self, seconds: float) -> int:
+        since = time.time() - float(seconds)
+        with self._conn() as conn:
+            row = conn.execute("SELECT COUNT(*) AS n FROM mail_log WHERE ts>=?", (since,)).fetchone()
+        return int(row["n"]) if row else 0
+
+    def recent_mail(self, limit: int = 20) -> List[Dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM mail_log ORDER BY ts DESC LIMIT ?", (max(1, int(limit)),)).fetchall()
+        return [dict(r) for r in rows]
+
+    # -- qzone -------------------------------------------------------------
+    def log_qzone(self, content: str, tid: str = "") -> None:
+        with self._conn() as conn:
+            conn.execute("INSERT INTO qzone_log(content, tid, ts) VALUES (?,?,?)", (content or "", tid or "", time.time()))
+
+    def count_qzone_today(self) -> int:
+        with self._conn() as conn:
+            row = conn.execute("SELECT COUNT(*) AS n FROM qzone_log WHERE ts>=?", (_day_start(),)).fetchone()
+        return int(row["n"]) if row else 0
+
+    def last_qzone(self) -> Optional[Dict[str, Any]]:
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM qzone_log ORDER BY ts DESC LIMIT 1").fetchone()
+        return dict(row) if row else None
+
+    def recent_qzone(self, limit: int = 10) -> List[Dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM qzone_log ORDER BY ts DESC LIMIT ?", (max(1, int(limit)),)).fetchall()
+        return [dict(r) for r in rows]
+
+    # -- bilibili ----------------------------------------------------------
+    def log_bili(self, action: str, bvid: str = "", detail: str = "") -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO bili_log(action, bvid, detail, ts) VALUES (?,?,?,?)",
+                (action or "", bvid or "", detail or "", time.time()),
+            )
+
+    def count_bili_today(self, action: Optional[str] = None) -> int:
+        with self._conn() as conn:
+            if action:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS n FROM bili_log WHERE ts>=? AND action=?",
+                    (_day_start(), action),
+                ).fetchone()
+            else:
+                row = conn.execute("SELECT COUNT(*) AS n FROM bili_log WHERE ts>=?", (_day_start(),)).fetchone()
+        return int(row["n"]) if row else 0
+
+    def last_bili(self, action: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        with self._conn() as conn:
+            if action:
+                row = conn.execute("SELECT * FROM bili_log WHERE action=? ORDER BY ts DESC LIMIT 1", (action,)).fetchone()
+            else:
+                row = conn.execute("SELECT * FROM bili_log ORDER BY ts DESC LIMIT 1").fetchone()
+        return dict(row) if row else None
+
+    def recent_bili(self, limit: int = 15) -> List[Dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM bili_log ORDER BY ts DESC LIMIT ?", (max(1, int(limit)),)).fetchall()
+        return [dict(r) for r in rows]
+
+    # -- proactive ---------------------------------------------------------
+    def log_proactive(self, group_id: Any) -> None:
+        with self._conn() as conn:
+            conn.execute("INSERT INTO proactive_log(group_id, ts) VALUES (?,?)", (str(group_id), time.time()))
+
+    def count_proactive(self, group_id: Any, seconds: float) -> int:
+        since = time.time() - float(seconds)
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM proactive_log WHERE group_id=? AND ts>=?",
+                (str(group_id), since),
+            ).fetchone()
+        return int(row["n"]) if row else 0
+
+    def last_proactive(self, group_id: Any) -> Optional[Dict[str, Any]]:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM proactive_log WHERE group_id=? ORDER BY ts DESC LIMIT 1",
+                (str(group_id),),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def recent_proactive(self, limit: int = 20) -> List[Dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM proactive_log ORDER BY ts DESC LIMIT ?", (max(1, int(limit)),)).fetchall()
+        return [dict(r) for r in rows]
+
+    # -- maintenance -------------------------------------------------------
+    def cleanup(self, keep_days: int) -> int:
+        days = int(keep_days or 0)
+        if days <= 0:
+            return 0
+        cutoff = time.time() - days * 86400
+        with self._conn() as conn:
+            cur = conn.execute("DELETE FROM messages WHERE ts<?", (cutoff,))
+            conn.execute("DELETE FROM mail_log WHERE ts<?", (cutoff,))
+            conn.execute("DELETE FROM qzone_log WHERE ts<?", (cutoff,))
+            conn.execute("DELETE FROM bili_log WHERE ts<?", (cutoff,))
+            conn.execute("DELETE FROM proactive_log WHERE ts<?", (cutoff,))
+            return int(cur.rowcount or 0)

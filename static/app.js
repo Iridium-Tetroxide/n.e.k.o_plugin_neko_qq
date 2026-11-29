@@ -1,0 +1,1156 @@
+/*
+ * N.E.K.O. QQ 助手 · 设置页
+ * 通过同源 /runs 调用插件条目，所有设置保存在插件数据目录的 config.json。
+ */
+(function () {
+  'use strict';
+
+  const PLUGIN_ID = 'neko_qq';
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  let S = null;          // 最近一次 ui_state
+  let draft = null;      // 正在编辑的配置副本
+  let csrfToken = '';
+  let busy = false;
+
+  // ---------------------------------------------------------------- utils
+  function esc(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function toast(message, kind) {
+    const box = $('#toasts');
+    if (!box) return;
+    const node = document.createElement('div');
+    node.className = 'toast ' + (kind || '');
+    node.textContent = message;
+    box.appendChild(node);
+    setTimeout(() => {
+      node.style.opacity = '0';
+      node.style.transition = 'opacity .3s';
+      setTimeout(() => node.remove(), 320);
+    }, kind === 'err' ? 6000 : 3200);
+  }
+
+  function setSaveStatus(text) {
+    const node = $('#save-status');
+    if (node) node.textContent = text;
+  }
+
+  function fmtTime(ts) {
+    if (!ts) return '';
+    const date = new Date(Number(ts) * 1000);
+    if (isNaN(date.getTime())) return '';
+    return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function getPath(obj, path) {
+    return path.split('.').reduce((cur, key) => (cur == null ? undefined : cur[key]), obj);
+  }
+
+  function setPath(obj, path, value) {
+    const parts = path.split('.');
+    let cur = obj;
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      const key = parts[i];
+      if (cur[key] == null || typeof cur[key] !== 'object') cur[key] = {};
+      cur = cur[key];
+    }
+    cur[parts[parts.length - 1]] = value;
+  }
+
+  function splitList(text) {
+    return String(text || '')
+      .split(/[\n,，、;；]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
+  function asNumber(value, fallback) {
+    const num = Number(value);
+    return Number.isFinite(num) ? num : (fallback == null ? 0 : fallback);
+  }
+
+  function providerName(id) {
+    const found = (draft.models.providers || []).find((p) => p.id === id);
+    return found ? (found.name || found.model || found.id) : (id || '');
+  }
+
+  // ------------------------------------------------------------- transport
+  async function getCsrf(force) {
+    if (csrfToken && !force) return csrfToken;
+    try {
+      const res = await fetch('/security/csrf-token', { credentials: 'same-origin' });
+      if (res.ok) {
+        const body = await res.json();
+        csrfToken = body.csrf_token || body.token || body.csrfToken || '';
+      }
+    } catch (err) {
+      csrfToken = '';
+    }
+    return csrfToken;
+  }
+
+  async function postRun(body) {
+    const send = async () => fetch('/runs', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrf(false) },
+      body: JSON.stringify(body),
+    });
+    let res = await send();
+    if (res.status === 403) {
+      csrfToken = '';
+      await getCsrf(true);
+      res = await send();
+    }
+    return res;
+  }
+
+  async function runEntry(entryId, args, timeoutMs) {
+    const res = await postRun({ plugin_id: PLUGIN_ID, entry_id: entryId, args: args || {} });
+    const text = await res.text();
+    if (!res.ok) {
+      let message = text;
+      try {
+        const body = JSON.parse(text);
+        const detail = body.detail || body.message || body;
+        message = typeof detail === 'string' ? detail : JSON.stringify(detail);
+      } catch (err) { /* keep raw text */ }
+      throw new Error(message || ('HTTP ' + res.status));
+    }
+    let record = {};
+    try { record = JSON.parse(text || '{}'); } catch (err) { /* ignore */ }
+    const runId = record.run_id || record.id;
+    let status = record.status || 'queued';
+    let last = record;
+    const deadline = Date.now() + (timeoutMs || 120000);
+    while ((status === 'queued' || status === 'running' || status === 'cancel_requested') && Date.now() < deadline) {
+      await sleep(420);
+      const poll = await fetch('/runs/' + encodeURIComponent(runId), { credentials: 'same-origin' });
+      if (!poll.ok) throw new Error('读取运行状态失败（HTTP ' + poll.status + '）');
+      last = await poll.json();
+      status = last.status || status;
+    }
+    if (status !== 'succeeded') {
+      throw new Error(last.message || last.error || ('运行失败：' + status));
+    }
+    const exportRes = await fetch('/runs/' + encodeURIComponent(runId) + '/export', { credentials: 'same-origin' });
+    if (!exportRes.ok) throw new Error('读取运行结果失败（HTTP ' + exportRes.status + '）');
+    const exported = await exportRes.json();
+    const items = exported.items || [];
+    const jsonItem = items.find((item) => item && item.type === 'json');
+    if (!jsonItem) return null;
+    const payload = jsonItem.json;
+    if (payload && typeof payload === 'object' && 'data' in payload) return payload.data;
+    return payload;
+  }
+
+  // ---------------------------------------------------------- field binding
+  function readField(node) {
+    if (node.type === 'checkbox') return node.checked;
+    if (node.dataset.type === 'list') return splitList(node.value);
+    if (node.dataset.type === 'json') {
+      try { return JSON.parse(node.value || 'null'); } catch (err) { return null; }
+    }
+    if (node.type === 'number') return asNumber(node.value, 0);
+    return node.value;
+  }
+
+  function writeField(node, value) {
+    if (node.type === 'checkbox') {
+      node.checked = Boolean(value);
+      return;
+    }
+    if (node.dataset.type === 'list') {
+      node.value = Array.isArray(value) ? value.join('\n') : (value == null ? '' : String(value));
+      return;
+    }
+    if (node.dataset.secret) {
+      node.value = '';
+      node.placeholder = value ? '已保存（留空不修改）' : (node.dataset.placeholder || '未设置');
+      return;
+    }
+    node.value = value == null ? '' : String(value);
+  }
+
+  function applyFields() {
+    $$('[data-path]').forEach((node) => writeField(node, getPath(draft, node.dataset.path)));
+  }
+
+  function collectFields(cfg) {
+    $$('[data-path]').forEach((node) => {
+      setPath(cfg, node.dataset.path, readField(node));
+    });
+  }
+
+  // ------------------------------------------------------------- providers
+  function renderProviderOptions(select, selected) {
+    if (!select) return;
+    const keep = selected != null ? selected : select.value;
+    select.innerHTML = '<option value="">（未设置）</option>' + (draft.models.providers || [])
+      .map((p) => `<option value="${esc(p.id)}">${esc(p.name || p.model || p.id)}（${esc(p.type || 'openai')}）</option>`)
+      .join('');
+    select.value = keep || '';
+  }
+
+  function renderRouting() {
+    renderProviderOptions($('[data-path="models.global"]'), draft.models.global);
+    renderProviderOptions($('[data-path="models.private_default"]'), draft.models.private_default);
+    renderProviderOptions($('[data-path="models.group_default"]'), draft.models.group_default);
+    renderProviderOptions($('#test-provider'), draft.models.global || (draft.models.providers[0] || {}).id);
+  }
+
+  function providerRow(provider) {
+    const row = document.createElement('div');
+    row.className = 'list-row';
+    row.dataset.pid = provider.id || '';
+    const hasSecret = Boolean(provider.api_key);
+    row.innerHTML = `
+      <input data-pf="name" placeholder="显示名称" value="${esc(provider.name || '')}">
+      <select data-pf="type">
+        <option value="openai"${provider.type === 'openai' ? ' selected' : ''}>OpenAI 兼容</option>
+        <option value="anthropic"${provider.type === 'anthropic' ? ' selected' : ''}>Anthropic</option>
+        <option value="host"${provider.type === 'host' ? ' selected' : ''}>N.E.K.O. host</option>
+      </select>
+      <input data-pf="base_url" placeholder="https://api.example.com/v1" value="${esc(provider.base_url || '')}">
+      <input data-pf="model" placeholder="模型名 / host 别名" value="${esc(provider.model || '')}">
+      <input data-pf="api_key" type="password" data-secret="1" placeholder="${hasSecret ? '已保存（留空不修改）' : 'API Key'}" value="">
+      <input data-pf="max_tokens" type="number" min="16" max="32000" title="最大输出 token" value="${esc(provider.max_tokens || 800)}">
+      <button class="btn small danger" data-act="provider-remove">删除</button>`;
+    return row;
+  }
+
+  function collectProviders() {
+    return $$('#providers-rows .list-row').map((row) => {
+      const read = (name) => {
+        const node = row.querySelector('[data-pf="' + name + '"]');
+        return node ? node.value.trim() : '';
+      };
+      const previous = (draft.models.providers || []).find((p) => p.id === row.dataset.pid) || {};
+      return {
+        id: row.dataset.pid,
+        name: read('name'),
+        type: read('type') || 'openai',
+        base_url: read('base_url'),
+        model: read('model'),
+        api_key: read('api_key'),
+        temperature: previous.temperature == null ? 0.8 : previous.temperature,
+        max_tokens: Math.max(16, asNumber(read('max_tokens'), 800)),
+        timeout: previous.timeout == null ? 120 : previous.timeout,
+        vision: Boolean(previous.vision),
+      };
+    });
+  }
+
+  function renderProviders() {
+    const box = $('#providers-rows');
+    box.innerHTML = '';
+    const list = draft.models.providers || [];
+    if (!list.length) {
+      box.innerHTML = '<div class="muted" style="padding:8px 2px">还没有模型。点「添加模型」，或从 N.E.K.O. 导入。</div>';
+      return;
+    }
+    list.forEach((provider) => box.appendChild(providerRow(provider)));
+  }
+
+  // ------------------------------------------------------------- overrides
+  function overrideRow(scope, id, providerId) {
+    const row = document.createElement('div');
+    row.className = 'list-row';
+    row.dataset.scope = scope;
+    row.innerHTML = `
+      <input data-of="id" placeholder="${scope === 'private' ? 'QQ 号' : '群号'}" value="${esc(id === '__new' ? '' : id)}">
+      <select data-of="provider"></select>
+      <button class="btn small danger" data-act="override-remove">删除</button>`;
+    const select = row.querySelector('select');
+    select.innerHTML = '<option value="">（跟随默认）</option>' + (draft.models.providers || [])
+      .map((p) => `<option value="${esc(p.id)}">${esc(p.name || p.model || p.id)}</option>`).join('');
+    select.value = providerId || '';
+    return row;
+  }
+
+  function renderOverrides() {
+    [['private', '#private-overrides'], ['group', '#group-overrides']].forEach(([scope, selector]) => {
+      const box = $(selector);
+      box.innerHTML = '';
+      const map = draft.models[scope + '_overrides'] || {};
+      Object.entries(map).forEach(([id, pid]) => box.appendChild(overrideRow(scope, id, pid)));
+    });
+  }
+
+  function addOverride(scope) {
+    const key = scope + '_overrides';
+    draft.models[key] = draft.models[key] || {};
+    let index = 1;
+    let id = '__new';
+    while (draft.models[key][id]) id = '__new' + (index += 1);
+    draft.models[key][id] = '';
+    renderOverrides();
+  }
+
+  function collectOverrides(cfg) {
+    [['private', '#private-overrides'], ['group', '#group-overrides']].forEach(([scope, selector]) => {
+      const map = {};
+      $$(selector + ' .list-row').forEach((row) => {
+        const id = row.querySelector('[data-of="id"]').value.trim();
+        const pid = row.querySelector('[data-of="provider"]').value;
+        if (id && !map[id]) map[id] = pid;
+      });
+      cfg.models[scope + '_overrides'] = map;
+    });
+  }
+
+  // -------------------------------------------------------------- policies
+  function policyRow(groupId, policy) {
+    const row = document.createElement('div');
+    row.className = 'list-row';
+    row.dataset.gid = groupId;
+    const p = policy || {};
+    row.innerHTML = `
+      <input data-pof="id" placeholder="群号" value="${esc(groupId === '__new' ? '' : groupId)}">
+      <label class="switch" style="padding:0"><input type="checkbox" data-pof="enabled"${p.enabled !== false ? ' checked' : ''}><span class="track"></span></label>
+      <input data-pof="max_per_hour" type="number" title="每小时上限，0=不限，-1=禁止" value="${esc(p.max_per_hour == null ? 2 : p.max_per_hour)}">
+      <input data-pof="max_per_day" type="number" title="每天上限" value="${esc(p.max_per_day == null ? 6 : p.max_per_day)}">
+      <input data-pof="min_interval_min" type="number" title="最小间隔分钟" value="${esc(p.min_interval_min == null ? 30 : p.min_interval_min)}">
+      <input data-pof="chance" type="number" title="该群插话概率 %" value="${esc(p.chance == null ? '' : p.chance)}">
+      <button class="btn small danger" data-act="policy-remove">删除</button>`;
+    return row;
+  }
+
+  function renderPolicies() {
+    const box = $('#proactive-groups');
+    box.innerHTML = '';
+    const groups = draft.proactive.groups || {};
+    const entries = Object.entries(groups);
+    if (!entries.length) {
+      box.innerHTML = '<div class="muted" style="padding:8px 2px">还没有单独的群设置，所有群使用上面的默认值。</div>';
+      return;
+    }
+    entries.forEach(([gid, policy]) => box.appendChild(policyRow(gid, policy)));
+  }
+
+  function addPolicy() {
+    draft.proactive.groups = draft.proactive.groups || {};
+    let id = '__new';
+    let index = 1;
+    while (draft.proactive.groups[id]) id = '__new' + (index += 1);
+    draft.proactive.groups[id] = { enabled: true, max_per_hour: 2, max_per_day: 6, min_interval_min: 30, chance: '' };
+    renderPolicies();
+  }
+
+  function collectPolicies(cfg) {
+    const groups = {};
+    $$('#proactive-groups .list-row').forEach((row) => {
+      const gid = row.querySelector('[data-pof="id"]').value.trim();
+      if (!gid || groups[gid]) return;
+      groups[gid] = {
+        enabled: row.querySelector('[data-pof="enabled"]').checked,
+        max_per_hour: asNumber(row.querySelector('[data-pof="max_per_hour"]').value, 2),
+        max_per_day: asNumber(row.querySelector('[data-pof="max_per_day"]').value, 6),
+        min_interval_min: asNumber(row.querySelector('[data-pof="min_interval_min"]').value, 30),
+        chance: row.querySelector('[data-pof="chance"]').value === ''
+          ? '' : asNumber(row.querySelector('[data-pof="chance"]').value, 0),
+      };
+    });
+    cfg.proactive.groups = groups;
+  }
+
+  // ---------------------------------------------------------------- favors
+  function renderFavors() {
+    const box = $('#favors-rows');
+    if (!box) return;
+    const rows = (S && S.favors) || [];
+    if (!rows.length) {
+      box.innerHTML = '<div class="muted">还没有好感度记录。和机器人聊几句，或在上方手动增减。</div>';
+      return;
+    }
+    const table = document.createElement('table');
+    table.innerHTML = '<thead><tr><th>QQ</th><th>好感度</th><th>状态</th><th>更新时间</th><th></th></tr></thead>';
+    const tbody = document.createElement('tbody');
+    rows.forEach((row) => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td class="mono">${esc(row.qq)}</td>
+        <td><input type="number" style="width:90px" value="${esc(row.value)}"></td>
+        <td>${esc(row.band || '')}</td>
+        <td class="muted">${esc(fmtTime(row.updated))}</td>
+        <td><button class="btn small" data-act="favor-save">保存</button></td>`;
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    box.innerHTML = '';
+    box.appendChild(table);
+  }
+
+  // ---------------------------------------------------------------- status
+  function text(id, value) {
+    const node = document.getElementById(id);
+    if (node) node.textContent = value == null ? '—' : String(value);
+  }
+
+  function renderStatus() {
+    if (!S) return;
+    const ob = S.onebot || {};
+    const bot = S.bot || {};
+    const mood = S.mood || {};
+    const models = S.models || {};
+    const providers = models.providers || [];
+
+    text('side-conn', ob.connected ? '在线' : '离线');
+    text('side-models', providers.length + ' 个');
+    text('side-mood', (mood.value != null ? Math.round(mood.value) : '—') + ' ' + (mood.label || ''));
+
+    const dot = $('#conn-dot');
+    if (dot) dot.className = 'dot ' + (ob.connected ? 'on' : 'off');
+    text('conn-text', ob.connected ? ('在线' + (ob.nickname ? ' · ' + ob.nickname : '')) : '离线');
+    text('conn-detail', [ob.url, ob.last_error].filter(Boolean).join(' · '));
+    const badge = $('#conn-badge');
+    if (badge) badge.className = 'badge ' + (ob.connected ? 'ok' : 'bad');
+
+    text('kpi-conn', ob.connected ? (ob.nickname || '在线') : '离线');
+    text('kpi-msg', (bot.received || 0) + ' / ' + (bot.replied || 0));
+    text('kpi-mood', (mood.value != null ? Math.round(mood.value) : '—') + ' ' + (mood.label || ''));
+    const qzone = S.qzone || {};
+    const bili = S.bili || {};
+    text('kpi-social', (qzone.posted_today || 0) + ' / ' + (bili.runs_today || 0));
+    const mail = S.mail || {};
+    text('kpi-mail', (mail.read_today || 0) + ' 封');
+
+    text('data-dir', S.data_dir || '—');
+    text('adv-onebot', ob.connected
+      ? '已连接 · ' + (ob.nickname || ob.self_id || '') + ' · ' + (ob.url || '')
+      : '未连接 · ' + (ob.last_error || '等待 NapCat / OneBot') + ' · ' + (ob.url || ''));
+
+    const dump = $('#config-dump');
+    if (dump) dump.textContent = JSON.stringify(S.config || {}, null, 2);
+
+    const slider = $('#mood-slider');
+    if (slider && mood.value != null && document.activeElement !== slider) slider.value = Math.round(mood.value);
+    text('mood-value', mood.value != null ? Math.round(mood.value) : '—');
+
+    renderRecent('recent-qzone', qzoneItem, qzone.recent);
+    renderRecent('qzone-recent', qzoneItem, qzone.recent);
+    renderRecent('recent-bili', biliItem, bili.recent);
+    renderRecent('bili-recent', biliItem, bili.recent);
+    renderRecent('recent-mail', mailItem, mail.recent);
+    renderRecent('mail-recent', mailItem, mail.recent);
+    renderMailLimits(mail);
+
+    const hint = $('#models-hint');
+    if (hint) hint.textContent = providers.length ? ('共 ' + providers.length + ' 个模型') : '还没有配置模型';
+
+    renderSnowLuma(S.snowluma || {});
+  }
+
+  function renderSnowLuma(sl) {
+    const dirInput = $('#sl-dir');
+    if (dirInput && document.activeElement !== dirInput && !dirInput.value) dirInput.value = sl.dir || '';
+    const running = !!sl.running;
+    const installed = !!sl.installed;
+    text('sl-text', !installed ? '未安装' : (running ? '已运行' : '已安装 · 未启动'));
+    const dot = $('#sl-dot');
+    if (dot) dot.className = 'dot ' + (running ? 'on' : 'off');
+    const badge = $('#sl-badge');
+    if (badge) badge.className = 'badge ' + (running ? 'ok' : (installed ? 'warn' : 'bad'));
+    const bits = [];
+    if (installed) bits.push('v' + (sl.version || '?'));
+    if (running && sl.webui_url) bits.push('控制台 ' + sl.webui_url);
+    if (sl.pid) bits.push('PID ' + sl.pid);
+    const endpoint = sl.endpoint || {};
+    if (endpoint.ws_url) bits.push('OneBot ' + endpoint.ws_url);
+    else if (installed) bits.push(endpoint.reason || '还没有读到 OneBot 地址');
+    if (!installed && sl.reason) bits.push(sl.reason);
+    text('sl-detail', bits.join(' · '));
+    const log = $('#sl-log');
+    if (log && !log.dataset.manual) {
+      if (installed && sl.log) {
+        log.style.display = 'block';
+        log.textContent = sl.log;
+      } else {
+        log.style.display = 'none';
+      }
+    }
+  }
+
+  function renderMailLimits(mail) {
+    const note = $('#mail-limit-note');
+    if (!note) return;
+    const gate = mail.limits || {};
+    const detail = gate.detail || {};
+    const parts = ['10m', '1h', '5h', '1d'].map((key) => {
+      const item = detail[key] || {};
+      const limit = item.limit == null ? 0 : item.limit;
+      const label = limit === 0 ? '不限' : (limit === -1 ? '禁止' : limit + ' 封');
+      return key + '：' + (item.used || 0) + ' / ' + label;
+    });
+    note.className = 'notice ' + (gate.allowed === false ? 'warn' : 'info');
+    note.textContent = (gate.allowed === false ? '当前被限速（' + (gate.blocked_by || '') + '），暂停读取。' : '当前允许读取。')
+      + ' ' + parts.join('　');
+  }
+
+  function qzoneItem(row) {
+    return '<div class="feed"><div class="meta">' + esc(fmtTime(row.ts)) + (row.tid ? ' · tid ' + esc(row.tid) : '')
+      + '</div><div class="text">' + esc(row.content) + '</div></div>';
+  }
+
+  function biliItem(row) {
+    return '<div class="feed"><div class="meta">' + esc(fmtTime(row.ts)) + ' · ' + esc(row.action)
+      + (row.bvid ? ' · ' + esc(row.bvid) : '') + '</div><div class="text">' + esc(row.detail) + '</div></div>';
+  }
+
+  function mailItem(row) {
+    return '<div class="feed"><div class="meta">' + esc(fmtTime(row.ts)) + ' · ' + esc(row.sender || '')
+      + (row.replied ? ' · 已回复' : '') + '</div><div class="text">' + esc(row.subject || '(无标题)') + '</div></div>';
+  }
+
+  function renderRecent(targetId, fn, rows) {
+    const target = document.getElementById(targetId);
+    if (!target) return;
+    if (!rows || !rows.length) {
+      target.className = 'muted';
+      target.textContent = '暂无';
+      return;
+    }
+    target.className = '';
+    target.innerHTML = rows.map(fn).join('');
+  }
+
+  // ----------------------------------------------------------------- load
+  async function loadState(announce) {
+    setSaveStatus('读取中…');
+    try {
+      const state = await runEntry('ui_state', {}, 60000);
+      S = state;
+      draft = JSON.parse(JSON.stringify(state.config || {}));
+      renderRouting();
+      applyFields();
+      renderProviders();
+      renderOverrides();
+      renderPolicies();
+      renderStatus();
+      renderFavors();
+      setSaveStatus('已加载 ' + new Date().toLocaleTimeString('zh-CN'));
+      if (announce) toast('状态已刷新', 'ok');
+    } catch (err) {
+      setSaveStatus('加载失败');
+      toast('读取设置失败：' + err.message, 'err');
+    }
+  }
+
+  // ----------------------------------------------------------------- save
+  function collectConfig() {
+    const cfg = JSON.parse(JSON.stringify(draft));
+    collectFields(cfg);
+    cfg.models = cfg.models || {};
+    cfg.models.providers = collectProviders();
+    collectOverrides(cfg);
+    collectPolicies(cfg);
+    return cfg;
+  }
+
+  async function saveConfig() {
+    if (busy) return;
+    busy = true;
+    setSaveStatus('保存中…');
+    try {
+      const payload = collectConfig();
+      const result = await runEntry('save_config', { config: payload }, 90000);
+      S.config = (result && result.config) || payload;
+      draft = JSON.parse(JSON.stringify(S.config));
+      renderRouting();
+      applyFields();
+      renderProviders();
+      renderOverrides();
+      renderPolicies();
+      renderStatus();
+      setSaveStatus('已保存 ' + new Date().toLocaleTimeString('zh-CN'));
+      toast('设置已保存', 'ok');
+    } catch (err) {
+      setSaveStatus('保存失败');
+      toast('保存失败：' + err.message, 'err');
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function resetConfig() {
+    if (!window.confirm('确定恢复全部默认设置吗？模型列表、Cookie、授权码都会被清空（聊天记录与记忆保留）。')) return;
+    if (busy) return;
+    busy = true;
+    setSaveStatus('恢复中…');
+    try {
+      const result = await runEntry('reset_config', {}, 60000);
+      S.config = (result && result.config) || {};
+      draft = JSON.parse(JSON.stringify(S.config));
+      renderRouting();
+      applyFields();
+      renderProviders();
+      renderOverrides();
+      renderPolicies();
+      renderFavors();
+      renderStatus();
+      setSaveStatus('已恢复默认');
+      toast('已恢复默认设置', 'ok');
+    } catch (err) {
+      setSaveStatus('恢复失败');
+      toast('恢复失败：' + err.message, 'err');
+    } finally {
+      busy = false;
+    }
+  }
+
+  // -------------------------------------------------------------- actions
+  function setBusy(label, isBusy) {
+    if (label) setSaveStatus(label);
+    document.body.style.cursor = isBusy ? 'progress' : '';
+  }
+
+  async function actTestModel() {
+    const provider = $('#test-provider').value;
+    if (!provider) { toast('先选择一个模型', 'err'); return; }
+    const out = $('#test-model-result');
+    out.textContent = '测试中…';
+    try {
+      const result = await runEntry('test_model', { provider_id: provider }, 90000);
+      if (result && result.ok) {
+        out.textContent = '可用 · ' + (result.reply || result.model || '') + (result.elapsed != null ? ' · ' + result.elapsed + 's' : '');
+        toast('模型可用', 'ok');
+      } else {
+        out.textContent = '失败：' + ((result && result.error) || '未知错误');
+        toast('模型不可用', 'err');
+      }
+    } catch (err) {
+      out.textContent = '失败：' + err.message;
+      toast('模型测试失败：' + err.message, 'err');
+    }
+  }
+
+  async function actSendTest() {
+    const chatType = $('#test-chat-type').value;
+    const chatId = $('#test-chat-id').value.trim();
+    const content = $('#test-text').value.trim();
+    if (!chatId || !content) { toast('填写 QQ 号和内容', 'err'); return; }
+    try {
+      await runEntry('send_test', { chat_type: chatType, chat_id: chatId, text: content }, 60000);
+      toast('已发送', 'ok');
+    } catch (err) {
+      toast('发送失败：' + err.message, 'err');
+    }
+  }
+
+  async function actSimulate() {
+    const chatType = $('#sim-type').value;
+    const chatId = $('#sim-chat').value.trim();
+    const qq = $('#sim-qq').value.trim() || chatId;
+    const text = $('#sim-text').value.trim();
+    const name = $('#sim-name').value.trim();
+    const atMe = $('#sim-at').checked;
+    if (!chatId || !text) { toast('填写群号/QQ 号和消息内容', 'err'); return; }
+    const button = $('[data-act="simulate"]');
+    const old = button.textContent;
+    button.disabled = true;
+    button.textContent = '模拟中…';
+    try {
+      const result = await runEntry('debug_simulate', {
+        chat_type: chatType, chat_id: chatId, qq: qq, name: name, text: text, at_me: atMe,
+      }, 180000);
+      $('#sim-result').textContent = result.reply
+        ? result.reply + '\n\n---\n会被发送；静默计数 ' + (result.stats ? result.stats.silent : 0)
+        : '（模型选择了静默 / 概率没命中，不会发送）\n\n' + JSON.stringify(result.stats || {});
+      toast(result.would_send ? '模拟完成：会回复' : '模拟完成：不会回复', 'ok');
+    } catch (err) {
+      toast('模拟失败：' + err.message, 'err');
+    } finally {
+      button.disabled = false;
+      button.textContent = old;
+    }
+  }
+
+  async function actMoodSet() {
+    const value = asNumber($('#mood-slider').value, 60);
+    try {
+      const result = await runEntry('mood_set', { value: value }, 30000);
+      if (S) S.mood = { value: result.value, label: result.label, chatty: (S.mood || {}).chatty || 1 };
+      renderStatus();
+      toast('心情已设为 ' + Math.round(result.value), 'ok');
+    } catch (err) {
+      toast('设置失败：' + err.message, 'err');
+    }
+  }
+
+  async function actFavorAdd() {
+    const qq = $('#favor-qq').value.trim();
+    const delta = asNumber($('#favor-delta').value, 0);
+    if (!qq) { toast('填写 QQ 号', 'err'); return; }
+    try {
+      await runEntry('favor_add', { qq: qq, delta: delta }, 30000);
+      toast('已更新好感度', 'ok');
+      await loadState(false);
+    } catch (err) {
+      toast('更新失败：' + err.message, 'err');
+    }
+  }
+
+  async function actMemWindow() {
+    const chatType = $('#mem-chat-type').value;
+    const chatId = $('#mem-chat-id').value.trim();
+    if (!chatId) { toast('填写群号 / QQ 号', 'err'); return; }
+    try {
+      const result = await runEntry('memory_window', { chat_type: chatType, chat_id: chatId }, 45000);
+      const pre = $('#mem-window');
+      pre.style.display = 'block';
+      pre.textContent = result.transcript || '(没有记录)';
+      text('mem-window-info', result.count + ' 条 · 模式 ' + result.mode);
+    } catch (err) {
+      toast('读取失败：' + err.message, 'err');
+    }
+  }
+
+  async function actMemList() {
+    const scope = $('#mem-scope').value;
+    const scopeId = $('#mem-scope-id').value.trim();
+    if (!scopeId) { toast('填写群号 / QQ 号', 'err'); return; }
+    try {
+      const result = await runEntry('memory_list', { scope: scope, scope_id: scopeId, limit: 50 }, 45000);
+      const box = $('#mem-rows');
+      const rows = result.rows || [];
+      if (!rows.length) { box.className = 'muted'; box.textContent = '这个范围还没有记忆。'; return; }
+      box.className = '';
+      box.innerHTML = rows.map((row) => (
+        '<div class="feed"><div class="meta">#' + esc(row.id) + ' · ' + esc(row.kind) + ' · ' + esc(fmtTime(row.ts))
+        + '</div><div class="row"><div class="text" style="flex:1">' + esc(row.text) + '</div>'
+        + '<button class="btn small danger" data-act="mem-del" data-id="' + esc(row.id) + '">删除</button></div></div>'
+      )).join('');
+    } catch (err) {
+      toast('读取失败：' + err.message, 'err');
+    }
+  }
+
+  async function actMemDel(id) {
+    try {
+      await runEntry('memory_delete', { id: asNumber(id, 0) }, 30000);
+      toast('已删除', 'ok');
+      await actMemList();
+    } catch (err) {
+      toast('删除失败：' + err.message, 'err');
+    }
+  }
+
+  async function actMemAdd() {
+    const scope = $('#mem-scope').value;
+    const scopeId = $('#mem-scope-id').value.trim();
+    const content = $('#mem-text').value.trim();
+    if (!scopeId || !content) { toast('填写范围和内容', 'err'); return; }
+    try {
+      await runEntry('memory_add', { scope: scope, scope_id: scopeId, text: content, kind: 'manual' }, 30000);
+      $('#mem-text').value = '';
+      toast('已添加', 'ok');
+      await actMemList();
+    } catch (err) {
+      toast('添加失败：' + err.message, 'err');
+    }
+  }
+
+  async function actMemClear() {
+    const scope = $('#mem-scope').value;
+    const scopeId = $('#mem-scope-id').value.trim();
+    if (!scopeId || !window.confirm('确定清空 ' + scopeId + ' 的长期记忆吗？')) return;
+    try {
+      await runEntry('memory_clear', { scope: scope, scope_id: scopeId }, 30000);
+      toast('已清空', 'ok');
+      await actMemList();
+    } catch (err) {
+      toast('清空失败：' + err.message, 'err');
+    }
+  }
+
+  async function actQzoneStatus() {
+    const out = $('#qzone-result');
+    out.style.display = 'block';
+    out.textContent = '读取中…';
+    try {
+      const result = await runEntry('qzone_status', {}, 45000);
+      out.textContent = JSON.stringify(result, null, 2);
+      toast('空间状态：' + (result.cookie ? '凭证可用' : '凭证不可用'), result.cookie ? 'ok' : 'err');
+    } catch (err) {
+      out.textContent = '失败：' + err.message;
+      toast('读取空间状态失败：' + err.message, 'err');
+    }
+  }
+
+  async function actQzoneFeeds() {
+    const uin = $('#qzone-feeds-uin').value.trim();
+    const out = $('#qzone-result');
+    out.style.display = 'block';
+    out.textContent = '读取中…';
+    try {
+      const result = await runEntry('qzone_feeds', { uin: uin, limit: 10 }, 60000);
+      const items = result.feeds || [];
+      out.textContent = items.length ? '' : '没有读到动态';
+      if (items.length) {
+        out.innerHTML = '<div class="muted" style="margin-bottom:8px">' + esc(result.nickname || result.uin || '') + '</div>'
+          + items.map((item) => (
+            '<div class="feed"><div class="meta">' + esc(fmtTime(item.created)) + ' · 赞 ' + esc(item.likes || 0)
+            + ' · 评论 ' + esc(item.comments || 0) + '</div><div class="text">' + esc(item.content || '') + '</div>'
+            + (item.images || []).slice(0, 3).map((url) => '<img src="' + esc(url) + '" alt="">').join('')
+            + '</div>'
+          )).join('');
+      }
+    } catch (err) {
+      out.textContent = '失败：' + err.message;
+      toast('读取动态失败：' + err.message, 'err');
+    }
+  }
+
+  async function actQzoneGenerate() {
+    const button = $('[data-act="qzone-generate"]');
+    button.disabled = true;
+    const old = button.textContent;
+    button.textContent = '生成中…';
+    try {
+      const result = await runEntry('qzone_generate', {}, 120000);
+      $('#qzone-content').value = result.content || result.text || '';
+      toast('已生成，可修改后发布', 'ok');
+    } catch (err) {
+      toast('生成失败：' + err.message, 'err');
+    } finally {
+      button.disabled = false;
+      button.textContent = old;
+    }
+  }
+
+  async function actQzonePost() {
+    const content = $('#qzone-content').value.trim();
+    if (!content) { toast('先写点内容', 'err'); return; }
+    try {
+      const result = await runEntry('qzone_post', { content: content }, 60000);
+      toast('已发布' + (result.tid ? '（tid ' + result.tid + '）' : ''), 'ok');
+      $('#qzone-content').value = '';
+      await loadState(false);
+    } catch (err) {
+      toast('发布失败：' + err.message, 'err');
+    }
+  }
+
+  async function actBiliRun() {
+    const label = $('#bili-result');
+    label.textContent = '刷视频中…（最多几分钟）';
+    try {
+      const result = await runEntry('bili_run', {}, 300000);
+      label.textContent = (result.count || 0) + ' 个视频';
+      toast('B 站任务完成', 'ok');
+      await loadState(false);
+    } catch (err) {
+      label.textContent = '失败：' + err.message;
+      toast('B 站任务失败：' + err.message, 'err');
+    }
+  }
+
+  async function actBiliStatus() {
+    try {
+      const result = await runEntry('bili_status', {}, 60000);
+      toast('B 站：' + ((result.account && result.account.name) || '未登录') + ' · 今日 ' + (result.runs_today || 0) + ' 轮',
+        result.account && result.account.name ? 'ok' : 'err');
+    } catch (err) {
+      toast('读取失败：' + err.message, 'err');
+    }
+  }
+
+  async function actMailStatus() {
+    try {
+      const result = await runEntry('mail_status', {}, 60000);
+      toast('邮箱：' + (result.configured ? '已配置' : '未配置') + (result.limits && result.limits.allowed === false ? ' · 限速中' : ''), 'ok');
+      renderMailLimits(result);
+    } catch (err) {
+      toast('读取失败：' + err.message, 'err');
+    }
+  }
+
+  async function actMailCheck() {
+    const label = $('#mail-result');
+    label.textContent = '查收中…';
+    try {
+      const result = await runEntry('mail_check', { force: true }, 180000);
+      label.textContent = (result.read || result.count || 0) + ' 封';
+      toast('查收完成', 'ok');
+      await loadState(false);
+    } catch (err) {
+      label.textContent = '失败：' + err.message;
+      toast('查收失败：' + err.message, 'err');
+    }
+  }
+
+  async function actRestartOnebot() {
+    try {
+      await runEntry('restart_onebot', {}, 60000);
+      toast('已请求重连', 'ok');
+      await sleep(1200);
+      await loadState(false);
+    } catch (err) {
+      toast('重连失败：' + err.message, 'err');
+    }
+  }
+
+  // ------------------------------------------------------------- snowluma
+  async function slDo(act, entry, args, timeout, describe) {
+    const button = $('[data-act="' + act + '"]');
+    const label = button ? button.textContent : '';
+    if (button) {
+      button.disabled = true;
+      button.textContent = '处理中…';
+    }
+    const log = $('#sl-log');
+    if (log) {
+      log.dataset.manual = '';
+      log.style.display = 'none';
+    }
+    try {
+      const result = await runEntry(entry, args || {}, timeout || 120000);
+      if (result && result.ok === false) throw new Error(result.message || '操作失败');
+      if (result && result.log && log) {
+        log.style.display = 'block';
+        log.textContent = result.log;
+      }
+      toast(describe(result || {}), 'ok');
+      await loadState(true);
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = label;
+      }
+    }
+  }
+
+  function actSlDeploy() {
+    const dir = ($('#sl-dir').value || '').trim();
+    if (!dir) {
+      toast('先填写 SnowLuma 目录（解压后包含 index.mjs 的那一层）', 'err');
+      return;
+    }
+    slDo('sl-deploy', 'snowluma_deploy', { directory: dir }, 200000, (result) => {
+      const connect = result.connect || {};
+      if (connect.applied) return '已启动并填入 ' + connect.ws_url;
+      return (result.message || 'SnowLuma 已启动') + (connect.reason ? '；' + connect.reason : '');
+    });
+  }
+
+  function actSlStart() {
+    slDo('sl-start', 'snowluma_start', {}, 200000, (result) => {
+      const connect = result.connect || {};
+      return (result.message || '已启动') + (connect.applied ? '，已填入 ' + connect.ws_url : '');
+    });
+  }
+
+  function actSlStop() {
+    if (!confirm('停止由本插件启动的 SnowLuma？QQ 会暂时掉线。')) return;
+    slDo('sl-stop', 'snowluma_stop', {}, 60000, (result) => result.message || '已停止');
+  }
+
+  function actSlApply() {
+    slDo('sl-apply', 'snowluma_apply', {}, 60000, (result) => {
+      if (result.applied) return '已填入 ' + result.ws_url + '，正在重连';
+      return '没有填入：' + (result.reason || '未知原因');
+    });
+  }
+
+  async function actSlPassword() {
+    const log = $('#sl-log');
+    try {
+      const result = await runEntry('snowluma_password', {}, 30000);
+      let hint = '';
+      if (!result.password && result.webui_configured) {
+        hint = '这个 SnowLuma 安装原本就有自己的控制台密码（config/webui.json 已存在），请用你原来的密码；'
+          + '如果忘了，点「重置密码」会删除 webui.json 并重启生成新密码（只对插件自己启动的实例有效）。';
+      } else if (!result.password) {
+        hint = '还没有生成密码，先点「一键配置并启动」。';
+      }
+      if (log) {
+        log.dataset.manual = '1';
+        log.style.display = 'block';
+        log.textContent = hint
+          || ('控制台地址：' + (result.webui_url || '')
+            + '\n密码：' + result.password
+            + '\n\n登录后请在 SnowLuma 里扫码登录 QQ，并确认 OneBot WebSocket 已开启。');
+      }
+      toast(result.password ? '密码已显示在下方日志框' : (hint ? '这个安装已有自己的密码' : '还没有生成密码'), result.password ? 'ok' : 'err');
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  }
+
+  function actSlReset() {
+    if (!confirm('会删除 SnowLuma 的 config/webui.json 并重启，只对插件自己启动的实例有效。继续？')) return;
+    slDo('sl-reset', 'snowluma_reset_password', {}, 200000, (result) => result.message || '已重置');
+  }
+
+  function actSlOpenUi() {
+    slDo('sl-open-ui', 'snowluma_open_ui', {}, 30000, (result) => result.url ? '已打开 ' + result.url : '已打开');
+  }
+
+  function actSlOpenFolder() {
+    slDo('sl-open-folder', 'snowluma_open_folder', {}, 30000, (result) => result.dir ? '已打开 ' + result.dir : '已打开');
+  }
+
+  async function actImportHost() {
+    try {
+      const result = await runEntry('import_host_models', {}, 60000);
+      toast('已导入 ' + (result.added || 0) + ' 个宿主模型', 'ok');
+      await loadState(false);
+    } catch (err) {
+      toast('导入失败：' + err.message, 'err');
+    }
+  }
+
+  async function actFavorSave(button) {
+    const row = button.closest('tr');
+    const qq = row.querySelector('.mono').textContent.trim();
+    const value = asNumber(row.querySelector('input').value, 0);
+    try {
+      await runEntry('favor_set', { qq: qq, value: value }, 30000);
+      toast('已保存 ' + qq, 'ok');
+      await loadState(false);
+    } catch (err) {
+      toast('保存失败：' + err.message, 'err');
+    }
+  }
+
+  // ------------------------------------------------------------- bindings
+  const TITLES = {
+    overview: ['概览', '一眼看清连接、心情与今天的活动'],
+    connect: ['连接与权限', 'OneBot 连接、允许的私聊与会话'],
+    models: ['模型', '提供方、默认路由与按会话覆盖'],
+    persona: ['人设', '角色卡与自定义人设'],
+    reply: ['回复', '概率、静默标记与分段'],
+    proactive: ['主动回复', '插话条件与每个群的次数上限'],
+    memory: ['记忆', '群聊窗口、个人记忆与手动管理'],
+    affect: ['心情与好感', '心情衰减与每个 QQ 的好感度'],
+    qzone: ['QQ 空间', '自动发动态与好友动态'],
+    bili: ['B 站', 'SESSDATA 刷视频、点赞与评论'],
+    mail: ['QQ 邮箱', '前缀过滤、读取限速与自动回复'],
+    advanced: ['高级 / 数据', '运行信息与维护'],
+  };
+
+  function showTab(name) {
+    $$('.nav button').forEach((btn) => btn.classList.toggle('active', btn.dataset.tab === name));
+    $$('.tab').forEach((tab) => tab.classList.toggle('active', tab.id === 'tab-' + name));
+    const meta = TITLES[name] || ['设置', ''];
+    text('tab-title', meta[0]);
+    text('topbar-sub', meta[1]);
+    try { localStorage.setItem('neko_qq.tab', name); } catch (err) { /* ignore */ }
+    try {
+      if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
+    } catch (err) { /* ignore */ }
+    window.scrollTo({ top: 0 });
+  }
+
+  function bind() {
+    $$('.nav button').forEach((btn) => btn.addEventListener('click', () => showTab(btn.dataset.tab)));
+
+    $('#btn-save').addEventListener('click', saveConfig);
+    $('#btn-reload').addEventListener('click', () => loadState(true));
+    $('#btn-reset').addEventListener('click', resetConfig);
+
+    const slider = $('#mood-slider');
+    if (slider) slider.addEventListener('input', () => text('mood-value', Math.round(asNumber(slider.value, 0))));
+
+    document.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-act]');
+      if (!button) return;
+      const act = button.dataset.act;
+      if (act === 'reset') { resetConfig(); return; }
+      if (act === 'provider-add') {
+        const list = collectProviders();
+        list.push({ id: 'p_' + Date.now().toString(36), name: '新模型', type: 'openai', base_url: '', model: '', api_key: '', temperature: 0.8, max_tokens: 800, timeout: 120 });
+        draft.models.providers = list;
+        renderProviders();
+        renderRouting();
+        return;
+      }
+      if (act === 'provider-remove') {
+        const row = button.closest('.list-row');
+        const id = row ? row.dataset.pid : '';
+        draft.models.providers = collectProviders().filter((p) => p.id !== id);
+        renderProviders();
+        renderRouting();
+        return;
+      }
+      if (act === 'override-add') { addOverride(button.dataset.scope || 'private'); return; }
+      if (act === 'override-remove') {
+        const row = button.closest('.list-row');
+        if (row) row.remove();
+        return;
+      }
+      if (act === 'policy-add') { addPolicy(); return; }
+      if (act === 'policy-remove') {
+        const row = button.closest('.list-row');
+        if (row) row.remove();
+        return;
+      }
+      const handlers = {
+        'restart-onebot': actRestartOnebot,
+        'sl-deploy': actSlDeploy,
+        'sl-start': actSlStart,
+        'sl-stop': actSlStop,
+        'sl-apply': actSlApply,
+        'sl-password': actSlPassword,
+        'sl-reset': actSlReset,
+        'sl-open-ui': actSlOpenUi,
+        'sl-open-folder': actSlOpenFolder,
+        'send-test': actSendTest,
+        simulate: actSimulate,
+        'test-model': actTestModel,
+        'import-host': actImportHost,
+        'mood-set': actMoodSet,
+        'favor-add': actFavorAdd,
+        'favor-save': () => actFavorSave(button),
+        'favors-refresh': () => loadState(true),
+        'mem-window': actMemWindow,
+        'mem-list': actMemList,
+        'mem-add': actMemAdd,
+        'mem-clear': actMemClear,
+        'mem-del': () => actMemDel(button.dataset.id),
+        'qzone-status': actQzoneStatus,
+        'qzone-feeds': actQzoneFeeds,
+        'qzone-generate': actQzoneGenerate,
+        'qzone-post': actQzonePost,
+        'bili-status': actBiliStatus,
+        'bili-run': actBiliRun,
+        'mail-status': actMailStatus,
+        'mail-check': actMailCheck,
+      };
+      const fn = handlers[act];
+      if (fn) fn();
+    });
+
+    // 全局提示：别把未保存的修改丢掉
+    $$('[data-path]').forEach((node) => {
+      if (node.type === 'checkbox') return;
+      node.addEventListener('change', () => setSaveStatus('有未保存的修改'));
+    });
+
+    const hash = (location.hash || '').replace(/^#/, '');
+    if (hash && TITLES[hash]) {
+      showTab(hash);
+      return;
+    }
+    try {
+      const last = localStorage.getItem('neko_qq.tab');
+      if (last && TITLES[last]) showTab(last);
+    } catch (err) { /* ignore */ }
+  }
+
+  // ------------------------------------------------------------------ boot
+  bind();
+  setSaveStatus('连接插件…');
+  loadState(false);
+  window.addEventListener('error', (event) => {
+    if (event && event.message) toast('页面脚本错误：' + event.message, 'err');
+  });
+})();

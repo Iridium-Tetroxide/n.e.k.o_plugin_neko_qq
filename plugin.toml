@@ -1,0 +1,67 @@
+[plugin]
+name = "N.E.K.O. QQ助手"
+description = "通过 OneBot 11 连接 QQ：按会话选择模型的聊天回复、群聊/个人记忆、心情与好感度、主动插话、QQ空间、B站与 QQ 邮箱。"
+short_description = "QQ 聊天、空间、B站、邮箱一体的 N.E.K.O. 插件。"
+keywords = ["qq", "onebot", "napcat", "qzone", "bilibili", "mail", "memory", "chat"]
+passive = false
+version = "0.1.0"
+id = "neko_qq"
+type = "plugin"
+entry = "plugin.plugins.neko_qq:NekoQQPlugin"
+
+[plugin.author]
+name = "N.E.K.O. QQ Helper"
+
+[plugin.sdk]
+recommended = ">=0.1.0,<0.2.0"
+supported = ">=0.1.0,<0.3.0"
+
+[plugin.store]
+enabled = false
+
+[plugin.ui]
+enabled = true
+
+[[plugin.ui.panel]]
+id = "main"
+title = "N.E.K.O. QQ助手"
+entry = "static/index.html"
+context = "neko_qq"
+permissions = ["state:read", "action:call"]
+
+[[plugin.ui.guide]]
+id = "quickstart"
+title = "快速开始"
+entry = "docs/guide.md"
+permissions = ["state:read"]
+
+[plugin_runtime]
+enabled = true
+auto_start = true
+
+# Host-provided model usages. Custom providers configured inside the plugin
+# take priority; these are optional keyless fallbacks. Bind "chat" (and the
+# alts) in N.E.K.O.'s plugin model settings to use a host slot.
+[plugin.models.chat]
+label = "聊天模型"
+description = "宿主模型别名；插件设置里也可以直接用自定义模型。"
+required = false
+capabilities = ["text"]
+
+[plugin.models.chat_alt1]
+label = "备用聊天模型 1"
+description = "可选的第二个宿主模型，用于群聊/私聊分别指定。"
+required = false
+capabilities = ["text"]
+
+[plugin.models.chat_alt2]
+label = "备用聊天模型 2"
+description = "可选的第三个宿主模型。"
+required = false
+capabilities = ["text"]
+
+[plugin.models.chat_alt3]
+label = "备用聊天模型 3"
+description = "可选的第四个宿主模型。"
+required = false
+capabilities = ["text"]

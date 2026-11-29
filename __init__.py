@@ -1,0 +1,842 @@
+"""N.E.K.O. QQ assistant plugin.
+
+One plugin that connects N.E.K.O. to QQ through OneBot 11 (NapCat / LLOneBot):
+chat replies with per-session models, short/long-term memory, mood and
+favorability, proactive interjections, QQ空间, Bilibili and QQ Mail.
+
+Settings live in ``data/config.json`` and are edited from ``static/index.html``,
+which calls the entries below through the host ``/runs`` bridge.
+"""
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+import os
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from plugin.sdk.plugin import (
+    Err,
+    NekoPluginBase,
+    Ok,
+    SdkError,
+    lifecycle,
+    neko_plugin,
+    plugin_entry,
+)
+
+from .core.config import DEFAULTS, ConfigStore
+from .core.llm import LLMError, LLMHub
+from .core.store import Store
+from .features.affect import FavorService, MoodService
+from .features.bili import BiliService
+from .features.mail import MailService
+from .features.qzone import QzoneService
+from .features.snowluma import SnowLumaService
+from .qq.bot import QQBot
+from .qq.memory import MemoryService
+from .qq.onebot import OneBotClient
+from .qq.persona import PersonaService
+
+
+@neko_plugin
+class NekoQQPlugin(NekoPluginBase):
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        try:
+            self.logger = self.enable_file_logging(log_level="INFO")
+        except Exception:  # noqa: BLE001 - logging must never block the plugin
+            self.logger = getattr(self, "logger", None)
+
+        self.data_dir = self._resolve_data_dir()
+        self.cfg = ConfigStore(self.data_dir / "config.json", self.logger)
+        self.sqlite = Store(self.data_dir / "neko.db")
+        self.llm = LLMHub(self)
+        self.persona = PersonaService(self)
+        self.memory = MemoryService(self)
+        self.mood = MoodService(self)
+        self.favor = FavorService(self)
+        self.onebot = OneBotClient(self)
+        self.bot = QQBot(self)
+        self.qzone = QzoneService(self)
+        self.bili = BiliService(self)
+        self.mail = MailService(self)
+        self.snowluma = SnowLumaService(self)
+        self.onebot.on_event = self.bot.on_event
+        self.onebot.on_ready = self._on_onebot_ready
+        self._started = False
+        self._started_at = 0.0
+
+    # -- paths -------------------------------------------------------------
+    def _resolve_data_dir(self) -> Path:
+        candidates: List[Any] = []
+        try:
+            candidates.append(self.data_path("config.json"))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            candidates.append(self.data_path())
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            candidates.append(Path(self.storage_dir) / "data" / "config.json")
+        except Exception:  # noqa: BLE001
+            pass
+        for candidate in candidates:
+            if not candidate:
+                continue
+            path = Path(str(candidate))
+            if path.suffix:
+                path = path.parent
+            try:
+                path.mkdir(parents=True, exist_ok=True)
+                return path
+            except OSError:
+                continue
+        fallback = Path.cwd() / "neko_qq_data"
+        fallback.mkdir(parents=True, exist_ok=True)
+        return fallback
+
+    # -- lifecycle ---------------------------------------------------------
+    @lifecycle(id="startup")
+    async def startup(self, **_):
+        try:
+            await self.cfg.load()
+            self.sqlite.init()
+            await self._apply_services()
+            self._started = True
+            self._started_at = __import__("time").time()
+            if self.logger:
+                self.logger.info(
+                    "neko_qq: started (qq={}, onebot={}, models={})",
+                    self.cfg.get("bot.qq", ""),
+                    self.cfg.get("bot.onebot_ws", ""),
+                    len(self.llm.providers()),
+                )
+            return Ok(
+                {
+                    "status": "running",
+                    "data_dir": str(self.data_dir),
+                    "models": len(self.llm.providers()),
+                    "qq": self.cfg.get("bot.qq", ""),
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            if self.logger:
+                self.logger.exception("neko_qq: startup failed: %s", exc)
+            return Err(SdkError(f"启动失败: {exc}"))
+
+    @lifecycle(id="shutdown")
+    async def shutdown(self, **_):
+        await self._stop_services()
+        try:
+            await self.llm.close()
+        except Exception:  # noqa: BLE001
+            pass
+        if self.logger:
+            self.logger.info("neko_qq: shutdown")
+        return Ok({"status": "shutdown"})
+
+    async def _apply_services(self) -> None:
+        url = str(self.cfg.get("bot.onebot_ws", "") or "").strip()
+        if url and not self.onebot._task:
+            self.onebot.start()
+        if not url and self.onebot._task:
+            await self.onebot.stop()
+        if not self.bot._proactive_task:
+            self.bot.start()
+        if not self.qzone._task:
+            self.qzone.start()
+        if not self.bili._task:
+            self.bili.start()
+        if not self.mail._task:
+            self.mail.start()
+        if self.cfg.get("snowluma.enabled", True) and self.cfg.get("snowluma.auto_start", False):
+            asyncio.create_task(self._auto_snowluma())
+
+    async def _stop_services(self) -> None:
+        await self.onebot.stop()
+        await self.bot.stop()
+        await self.qzone.stop()
+        await self.bili.stop()
+        await self.mail.stop()
+
+    async def _on_onebot_ready(self, info: Dict[str, Any]) -> None:
+        if self.logger:
+            self.logger.info("neko_qq: onebot connected as {} ({})", info.get("nickname"), info.get("self_id"))
+        if self.cfg.get("bot.notify_online", False):
+            await self.bot.notify_owner(f"QQ 助手已上线：{info.get('nickname')} ({info.get('self_id')})")
+
+    # -- state -------------------------------------------------------------
+    async def _state(self) -> Dict[str, Any]:
+        cfg = self.cfg.redacted()
+        return {
+            "config": cfg,
+            "defaults": DEFAULTS,
+            "onebot": self.onebot.status(),
+            "bot": self.bot.status(),
+            "models": {
+                "providers": [
+                    {
+                        "id": p.get("id"),
+                        "name": p.get("name"),
+                        "type": p.get("type"),
+                        "model": p.get("model"),
+                        "base_url": p.get("base_url"),
+                        "configured": bool(p.get("api_key")) or p.get("type") == "host",
+                    }
+                    for p in self.llm.providers()
+                ],
+                "routing": self.llm.routing_table(),
+            },
+            "mood": {"value": self.mood.get(), "label": self.mood.label(), "chatty": self.mood.chatty()},
+            "favors": self.favor.list(80),
+            "memory": self.memory.stats(),
+            "qzone": {
+                "enabled": bool(self.cfg.get("qzone.enabled", False)),
+                "posted_today": self.sqlite.count_qzone_today(),
+                "next_at": self.qzone._next_ts(),
+                "recent": self.sqlite.recent_qzone(6),
+            },
+            "bili": {
+                "enabled": bool(self.cfg.get("bili.auto_browse", False)),
+                "runs_today": self.sqlite.count_bili_today("run"),
+                "comments_today": self.sqlite.count_bili_today("comment"),
+                "recent": self.sqlite.recent_bili(6),
+            },
+            "mail": {
+                "enabled": bool(self.cfg.get("mail.enabled", False)),
+                "configured": self.mail.configured(),
+                "limits": self.mail.limit_allowed(),
+                "last_check": self.mail.last_check,
+                "recent": self.sqlite.recent_mail(6),
+            },
+            "snowluma": await self.snowluma.status(),
+            "data_dir": str(self.data_dir),
+            "started": self._started,
+        }
+
+    @plugin_entry(
+        id="ui_state",
+        name="读取设置状态",
+        description="返回插件全部设置、运行状态、好感度、心情与最近记录，供设置页加载。",
+        timeout=30.0,
+    )
+    async def ui_state(self, **_):
+        try:
+            return Ok(await self._state())
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取状态失败: {exc}"))
+
+    # -- config ------------------------------------------------------------
+    @plugin_entry(
+        id="save_config",
+        name="保存设置",
+        description="用设置页提交的完整配置替换当前配置（掩码密钥会保留原值）。",
+        input_schema={
+            "type": "object",
+            "properties": {"config": {"type": "object", "description": "完整配置对象"}},
+            "required": ["config"],
+        },
+        timeout=60.0,
+    )
+    async def save_config(self, config: Dict[str, Any], **_):
+        try:
+            old_url = str(self.cfg.get("bot.onebot_ws", "") or "")
+            old_token = str(self.cfg.get("bot.token", "") or "")
+            await self.cfg.replace(config)
+            self.qzone._cache = None
+            new_url = str(self.cfg.get("bot.onebot_ws", "") or "")
+            new_token = str(self.cfg.get("bot.token", "") or "")
+            if (old_url, old_token) != (new_url, new_token):
+                await self.onebot.restart() if new_url else await self.onebot.stop()
+            if not self.cfg.get("enabled", True):
+                await self.onebot.stop()
+            elif new_url and not self.onebot._task:
+                self.onebot.start()
+            return Ok({"ok": True, "config": self.cfg.redacted()})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"保存失败: {exc}"))
+
+    @plugin_entry(
+        id="reset_config",
+        name="恢复默认设置",
+        description="把所有设置恢复为内置默认值。",
+        timeout=60.0,
+    )
+    async def reset_config(self, **_):
+        try:
+            await self.cfg.replace(copy.deepcopy(DEFAULTS))
+            self.qzone._cache = None
+            return Ok({"ok": True, "config": self.cfg.redacted()})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"恢复默认失败: {exc}"))
+
+    # -- model helpers -----------------------------------------------------
+    @plugin_entry(
+        id="test_model",
+        name="测试模型",
+        description="向指定模型发送一条短消息，确认密钥和地址可用。",
+        input_schema={
+            "type": "object",
+            "properties": {"provider_id": {"type": "string", "description": "模型配置 id，留空测试全局模型"}},
+        },
+        timeout=120.0,
+    )
+    async def test_model(self, provider_id: str = "", **_):
+        try:
+            return Ok(await self.llm.test(provider_id))
+        except (LLMError, Exception) as exc:  # noqa: BLE001
+            return Err(SdkError(f"测试失败: {exc}"))
+
+    @plugin_entry(
+        id="import_host_models",
+        name="导入N.E.K.O.模型",
+        description="把 N.E.K.O. 主程序里配置的模型槽位导入为插件模型（含真实密钥，仅存本机）。",
+        timeout=30.0,
+    )
+    async def import_host_models(self, **_):
+        try:
+            path = self._host_models_path()
+            if not path or not path.exists():
+                return Err(SdkError("没找到 N.E.K.O. 的 plugin_models.json"))
+            raw = json.loads(path.read_text(encoding="utf-8-sig"))
+            slots = raw.get("slots") or {}
+            providers = self.llm.providers()
+            known = {(p.get("base_url"), p.get("model")) for p in providers}
+            added = 0
+            for slot_id, slot in slots.items():
+                if not isinstance(slot, dict):
+                    continue
+                base_url = str(slot.get("base_url") or "").strip()
+                model = str(slot.get("model") or "").strip()
+                if not base_url or not model or (base_url, model) in known:
+                    continue
+                protocol = str(slot.get("protocol") or "openai_chat")
+                self.cfg.data.setdefault("models", {}).setdefault("providers", []).append(
+                    {
+                        "id": f"host_{str(slot_id).replace('slot_', '')[:10]}",
+                        "name": str(slot.get("name") or model),
+                        "type": "anthropic" if protocol == "anthropic_messages" else "openai",
+                        "base_url": base_url,
+                        "api_key": str(slot.get("api_key") or ""),
+                        "model": model,
+                        "temperature": 0.8,
+                        "max_tokens": 800,
+                        "timeout": 120,
+                    }
+                )
+                added += 1
+            if added:
+                await self.cfg.save()
+            return Ok({"ok": True, "added": added, "total": len(self.llm.providers())})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"导入失败: {exc}"))
+
+    @staticmethod
+    def _host_models_path() -> Optional[Path]:
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        path = Path(base) / "N.E.K.O" / "config" / "plugin_models.json"
+        return path if path.exists() else None
+
+    # -- connection --------------------------------------------------------
+    @plugin_entry(
+        id="restart_onebot",
+        name="重连QQ",
+        description="重新连接 OneBot WebSocket。",
+        timeout=30.0,
+    )
+    async def restart_onebot(self, **_):
+        try:
+            await self.onebot.restart()
+            return Ok({"ok": True})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"重连失败: {exc}"))
+
+    # -- snowluma ----------------------------------------------------------
+    async def _apply_snowluma_endpoint(self) -> Dict[str, Any]:
+        """Read SnowLuma's own OneBot config and point our client at it."""
+        endpoint = self.snowluma.read_endpoint()
+        if not endpoint.get("found"):
+            return {"applied": False, "reason": endpoint.get("reason", "没读到 OneBot 地址")}
+        if not self.cfg.get("snowluma.auto_connect", True):
+            return {"applied": False, "reason": "已关闭自动填入", "ws_url": endpoint["ws_url"]}
+        await self.cfg.update(
+            {"bot": {"onebot_ws": endpoint["ws_url"], "token": endpoint.get("token", "")}}
+        )
+        if self.onebot._task:
+            await self.onebot.stop()
+        self.onebot.start()
+        return {
+            "applied": True,
+            "ws_url": endpoint["ws_url"],
+            "token_set": bool(endpoint.get("token")),
+        }
+
+    async def _auto_snowluma(self) -> None:
+        try:
+            info = self.snowluma.detect()
+            if not info.get("installed"):
+                return
+            result = await self.snowluma.start()
+            if result.get("ok"):
+                await self._apply_snowluma_endpoint()
+            elif self.logger:
+                self.logger.warning("neko_qq: snowluma auto start failed: %s", result.get("message"))
+        except Exception as exc:  # noqa: BLE001
+            if self.logger:
+                self.logger.warning("neko_qq: snowluma auto start error: %s", exc)
+
+    @plugin_entry(
+        id="snowluma_status",
+        name="SnowLuma状态",
+        description="查看 SnowLuma 是否已安装、是否在运行，以及它配置的 OneBot 地址。",
+        timeout=30.0,
+    )
+    async def snowluma_status(self, **_):
+        try:
+            return Ok(await self.snowluma.status())
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取 SnowLuma 状态失败: {exc}"))
+
+    @plugin_entry(
+        id="snowluma_deploy",
+        name="一键部署SnowLuma",
+        description="用已解压的 SnowLuma 目录完成配置：首次生成控制台密码、后台启动、读取 OneBot 地址并填入连接设置。不会下载或解压 SnowLuma。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "directory": {"type": "string", "description": "SnowLuma 解压后的根目录（含 index.mjs）；留空则用已保存的目录"},
+            },
+        },
+        timeout=120.0,
+    )
+    async def snowluma_deploy(self, directory: str = "", **_):
+        try:
+            result = await self.snowluma.deploy(directory.strip() or None)
+            if result.get("ok"):
+                result["connect"] = await self._apply_snowluma_endpoint()
+            result["status"] = await self.snowluma.status()
+            return Ok(result)
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"部署 SnowLuma 失败: {exc}"))
+
+    @plugin_entry(
+        id="snowluma_start",
+        name="启动SnowLuma",
+        description="在后台启动已安装的 SnowLuma，并把 OneBot 地址填入连接设置。",
+        timeout=120.0,
+    )
+    async def snowluma_start(self, **_):
+        try:
+            result = await self.snowluma.start()
+            if result.get("ok"):
+                result["connect"] = await self._apply_snowluma_endpoint()
+            return Ok(result)
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"启动 SnowLuma 失败: {exc}"))
+
+    @plugin_entry(
+        id="snowluma_stop",
+        name="停止SnowLuma",
+        description="停止由本插件启动的 SnowLuma。",
+        timeout=60.0,
+    )
+    async def snowluma_stop(self, **_):
+        try:
+            return Ok(await self.snowluma.stop())
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"停止 SnowLuma 失败: {exc}"))
+
+    @plugin_entry(
+        id="snowluma_apply",
+        name="填入SnowLuma连接",
+        description="重新读取 SnowLuma 的 OneBot 配置，填入 WebSocket 地址和 token 并重连。",
+        timeout=60.0,
+    )
+    async def snowluma_apply(self, **_):
+        try:
+            return Ok(await self._apply_snowluma_endpoint())
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"填入连接失败: {exc}"))
+
+    @plugin_entry(
+        id="snowluma_password",
+        name="显示SnowLuma密码",
+        description="显示本插件为 SnowLuma 生成的控制台密码（只在本机面板可见）。",
+        timeout=30.0,
+        metadata={"agent_hidden": True},
+    )
+    async def snowluma_password(self, **_):
+        try:
+            status = await self.snowluma.status()
+            return Ok({
+                "password": self.snowluma.password(),
+                "webui_url": self.snowluma.webui_url(),
+                "webui_configured": bool(status.get("webui_configured")),
+            })
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取密码失败: {exc}"))
+
+    @plugin_entry(
+        id="snowluma_reset_password",
+        name="重置SnowLuma密码",
+        description="删除 SnowLuma 的 webui.json 并重启，生成新的控制台密码。只对插件自己启动的实例有效。",
+        timeout=150.0,
+        metadata={"agent_hidden": True},
+    )
+    async def snowluma_reset_password(self, **_):
+        try:
+            return Ok(await self.snowluma.reset_password())
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"重置密码失败: {exc}"))
+
+    @plugin_entry(
+        id="snowluma_open_ui",
+        name="打开SnowLuma面板",
+        description="用系统浏览器打开 SnowLuma 的 WebUI。",
+        timeout=30.0,
+    )
+    async def snowluma_open_ui(self, **_):
+        try:
+            return Ok(self.snowluma.open_webui())
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"打开面板失败: {exc}"))
+
+    @plugin_entry(
+        id="snowluma_open_folder",
+        name="打开SnowLuma目录",
+        description="在资源管理器里打开 SnowLuma 安装目录。",
+        timeout=30.0,
+    )
+    async def snowluma_open_folder(self, **_):
+        try:
+            return Ok(self.snowluma.open_folder())
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"打开目录失败: {exc}"))
+
+    @plugin_entry(
+        id="send_test",
+        name="发送测试消息",
+        description="往指定的私聊或群聊发一条文本，用于验证连接。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "chat_type": {"type": "string", "enum": ["private", "group"]},
+                "chat_id": {"type": "string", "description": "QQ号或群号"},
+                "text": {"type": "string", "description": "消息内容"},
+            },
+            "required": ["chat_type", "chat_id", "text"],
+        },
+        timeout=60.0,
+    )
+    async def send_test(self, chat_type: str, chat_id: str, text: str, **_):
+        try:
+            chat_type = "group" if chat_type == "group" else "private"
+            if not self.onebot.status().get("connected"):
+                return Err(SdkError("OneBot 没有连接：请先启动 NapCat / OneBot 并确认地址和 token"))
+            ok = await self.bot.send_text(chat_type, str(chat_id), str(text))
+            if not ok:
+                return Err(SdkError("发送失败：OneBot 拒绝了这条消息，请检查账号和会话号"))
+            return Ok({"ok": True})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"发送失败: {exc}"))
+
+    @plugin_entry(
+        id="debug_simulate",
+        name="模拟一条QQ消息",
+        description="不上QQ，直接跑一遍“收到消息→判断是否回复→人设+记忆+模型→要不要静默”的完整流程，用来调试。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "chat_type": {"type": "string", "enum": ["private", "group"]},
+                "chat_id": {"type": "string", "description": "群号或对方QQ号"},
+                "qq": {"type": "string", "description": "发消息的人QQ号"},
+                "name": {"type": "string", "description": "昵称"},
+                "text": {"type": "string", "description": "消息内容"},
+                "at_me": {"type": "boolean", "description": "是否 @ 了机器人"},
+            },
+            "required": ["chat_type", "chat_id", "qq", "text"],
+        },
+        metadata={"agent_hidden": True},
+        timeout=180.0,
+    )
+    async def debug_simulate(
+        self,
+        chat_type: str,
+        chat_id: str,
+        qq: str,
+        text: str,
+        name: str = "",
+        at_me: bool = False,
+        **_,
+    ):
+        try:
+            result = await self.bot.simulate(chat_type, str(chat_id), str(qq), str(name or qq), str(text), bool(at_me))
+            return Ok(result)
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"模拟失败: {exc}"))
+
+    # -- mood & favor ------------------------------------------------------
+    @plugin_entry(
+        id="mood_set",
+        name="设置心情",
+        description="直接设置当前心情值（0-100）。",
+        input_schema={
+            "type": "object",
+            "properties": {"value": {"type": "number", "description": "心情值"}},
+            "required": ["value"],
+        },
+        timeout=30.0,
+    )
+    async def mood_set(self, value: float, **_):
+        try:
+            result = self.mood.set(float(value))
+            return Ok({"ok": True, "value": result, "label": self.mood.label()})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"设置失败: {exc}"))
+
+    @plugin_entry(
+        id="favor_set",
+        name="设置好感度",
+        description="直接设置某个 QQ 的好感度。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "qq": {"type": "string"},
+                "value": {"type": "number"},
+            },
+            "required": ["qq", "value"],
+        },
+        timeout=30.0,
+    )
+    async def favor_set(self, qq: str, value: float, **_):
+        try:
+            result = self.favor.set(str(qq), float(value))
+            return Ok({"ok": True, "qq": str(qq), "value": result, "band": self.favor.band(str(qq))})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"设置失败: {exc}"))
+
+    @plugin_entry(
+        id="favor_add",
+        name="增减好感度",
+        description="给某个 QQ 加/减好感度。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "qq": {"type": "string"},
+                "delta": {"type": "number"},
+            },
+            "required": ["qq", "delta"],
+        },
+        timeout=30.0,
+    )
+    async def favor_add(self, qq: str, delta: float, **_):
+        try:
+            result = self.favor.add(str(qq), float(delta))
+            return Ok({"ok": True, "qq": str(qq), "value": result, "band": self.favor.band(str(qq))})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"修改失败: {exc}"))
+
+    # -- qzone -------------------------------------------------------------
+    @plugin_entry(id="qzone_status", name="QQ空间状态", description="查看QQ空间 cookie、今日发布数与下次时间。", timeout=60.0)
+    async def qzone_status(self, **_):
+        try:
+            return Ok(await self.qzone.status())
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取失败: {exc}"))
+
+    @plugin_entry(
+        id="qzone_feeds",
+        name="看QQ空间动态",
+        description="读取指定 QQ（默认自己）的最近说说。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "uin": {"type": "string", "description": "目标QQ，留空看自己"},
+                "limit": {"type": "integer", "description": "条数"},
+            },
+        },
+        timeout=60.0,
+    )
+    async def qzone_feeds(self, uin: str = "", limit: int = 10, **_):
+        try:
+            return Ok(await self.qzone.feeds(uin or None, int(limit or 10)))
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取失败: {exc}"))
+
+    @plugin_entry(
+        id="qzone_post",
+        name="发QQ空间说说",
+        description="直接发布一条说说（不经过模型）。",
+        input_schema={
+            "type": "object",
+            "properties": {"content": {"type": "string"}},
+            "required": ["content"],
+        },
+        timeout=60.0,
+    )
+    async def qzone_post(self, content: str, **_):
+        try:
+            return Ok(await self.qzone.publish(str(content)))
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"发布失败: {exc}"))
+
+    @plugin_entry(
+        id="qzone_generate",
+        name="让模型写一条说说",
+        description="用当前人设生成一条说说文本，先放进设置页的输入框，由使用者确认后再发布。",
+        timeout=120.0,
+    )
+    async def qzone_generate(self, **_):
+        try:
+            return Ok(await self.qzone.generate())
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"生成失败: {exc}"))
+
+    # -- bilibili ----------------------------------------------------------
+    @plugin_entry(id="bili_status", name="B站状态", description="查看B站账号、今日运行次数与最近记录。", timeout=60.0)
+    async def bili_status(self, **_):
+        try:
+            return Ok(await self.bili.status())
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取失败: {exc}"))
+
+    @plugin_entry(id="bili_run", name="立即刷B站", description="立刻执行一轮刷B站（看视频、按设置点赞/评论）。", timeout=300.0)
+    async def bili_run(self, **_):
+        try:
+            return Ok(await self.bili.run_once())
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"执行失败: {exc}"))
+
+    # -- mail --------------------------------------------------------------
+    @plugin_entry(id="mail_status", name="邮箱状态", description="查看QQ邮箱配置、限速与最近邮件。", timeout=60.0)
+    async def mail_status(self, **_):
+        try:
+            return Ok(await self.mail.status())
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取失败: {exc}"))
+
+    @plugin_entry(id="mail_check", name="立即查收邮件", description="立刻检查收件箱并按设置自动回复。", timeout=180.0)
+    async def mail_check(self, **_):
+        try:
+            return Ok(await self.mail.check(force=True))
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"查收失败: {exc}"))
+
+    # -- memory ------------------------------------------------------------
+    @plugin_entry(
+        id="memory_window",
+        name="预览记忆窗口",
+        description="查看某个群/私聊在唤醒后实际会带进模型的聊天记录。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "chat_type": {"type": "string", "enum": ["private", "group"]},
+                "chat_id": {"type": "string"},
+            },
+            "required": ["chat_type", "chat_id"],
+        },
+        timeout=30.0,
+    )
+    async def memory_window(self, chat_type: str, chat_id: str, **_):
+        try:
+            rows = self.memory.window(chat_type, chat_id)
+            return Ok(
+                {
+                    "count": len(rows),
+                    "mode": self.cfg.get("group_memory.mode", "messages"),
+                    "transcript": self.memory.transcript(rows, self.persona.name()),
+                    "rows": rows,
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取失败: {exc}"))
+
+    @plugin_entry(
+        id="memory_add",
+        name="添加记忆",
+        description="手动给某个群或个人添加一条长期记忆。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "scope": {"type": "string", "enum": ["group", "personal"]},
+                "scope_id": {"type": "string", "description": "群号或QQ号"},
+                "text": {"type": "string"},
+                "kind": {"type": "string", "description": "note/manual/summary"},
+            },
+            "required": ["scope", "scope_id", "text"],
+        },
+        timeout=30.0,
+    )
+    async def memory_add(self, scope: str, scope_id: str, text: str, kind: str = "manual", **_):
+        try:
+            memory_id = self.memory.add_note(scope, scope_id, str(text), kind=kind or "manual")
+            return Ok({"ok": True, "id": memory_id})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"添加失败: {exc}"))
+
+    @plugin_entry(
+        id="memory_list",
+        name="列出记忆",
+        description="列出一个群或个人保存的长期记忆。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "scope": {"type": "string", "enum": ["group", "personal"]},
+                "scope_id": {"type": "string"},
+                "limit": {"type": "integer"},
+            },
+            "required": ["scope", "scope_id"],
+        },
+        timeout=30.0,
+    )
+    async def memory_list(self, scope: str, scope_id: str, limit: int = 50, **_):
+        try:
+            if str(scope) == "personal":
+                rows = self.memory.personal_notes(scope_id, int(limit or 50))
+            else:
+                rows = self.memory.group_notes(scope_id, int(limit or 50))
+            return Ok({"rows": rows, "stats": self.memory.stats()})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取失败: {exc}"))
+
+    @plugin_entry(
+        id="memory_delete",
+        name="删除记忆",
+        description="按 id 删除一条记忆。",
+        input_schema={
+            "type": "object",
+            "properties": {"id": {"type": "integer"}},
+            "required": ["id"],
+        },
+        timeout=30.0,
+    )
+    async def memory_delete(self, id: int, **_):
+        try:
+            self.memory.delete_note(int(id))
+            return Ok({"ok": True})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"删除失败: {exc}"))
+
+    @plugin_entry(
+        id="memory_clear",
+        name="清空记忆",
+        description="清空一个群或一个人的长期记忆。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "scope": {"type": "string", "enum": ["group", "personal"]},
+                "scope_id": {"type": "string"},
+            },
+            "required": ["scope", "scope_id"],
+        },
+        timeout=30.0,
+    )
+    async def memory_clear(self, scope: str, scope_id: str, **_):
+        try:
+            self.memory.clear(scope, scope_id)
+            return Ok({"ok": True})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"清空失败: {exc}"))
