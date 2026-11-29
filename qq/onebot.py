@@ -135,7 +135,10 @@ class OneBotClient:
                     if not int(self.plugin.cfg.get("bot.qq", 0) or 0):
                         self.plugin.cfg.set("bot.qq", int(self.self_id))
         except Exception as exc:  # noqa: BLE001
-            self.last_error = f"get_login_info 失败: {exc}"
+            # SnowLuma 等实现可能不在 WS 上响应 get_login_info；用配置兜底。
+            self.self_id = str(self.plugin.cfg.get("bot.self_id") or self.plugin.cfg.get("bot.qq") or "")
+            if self.plugin.logger:
+                self.plugin.logger.debug("neko_qq: get_login_info unavailable: %s", exc)
         if self.on_ready:
             try:
                 await self.on_ready({"self_id": self.self_id, "nickname": self.nickname})
@@ -152,6 +155,11 @@ class OneBotClient:
         if not isinstance(payload, dict):
             return
         self.last_event_at = time.time()
+        sid = payload.get("self_id")
+        if sid and str(sid) != "0":
+            if not self.self_id:
+                self.self_id = str(sid)
+                self.plugin.cfg.set("bot.self_id", self.self_id)
         echo = payload.get("echo")
         if echo and echo in self._pending:
             future = self._pending.pop(echo)
@@ -160,11 +168,15 @@ class OneBotClient:
             return
         if payload.get("post_type"):
             if self.on_event:
-                try:
-                    await self.on_event(payload)
-                except Exception as exc:  # noqa: BLE001
-                    if self.plugin.logger:
-                        self.plugin.logger.exception("neko_qq: event handler failed: %s", exc)
+                # 不能阻塞 WS 收包循环，否则事件处理里的 send_xxx 等不到 echo 响应。
+                asyncio.create_task(self._run_event(payload))
+
+    async def _run_event(self, payload: Dict[str, Any]) -> None:
+        try:
+            await self.on_event(payload)
+        except Exception as exc:  # noqa: BLE001
+            if self.plugin.logger:
+                self.plugin.logger.exception("neko_qq: event handler failed: %s", exc)
 
     async def call(self, action: str, params: Optional[Dict[str, Any]] = None, timeout: float = 20.0) -> Dict[str, Any]:
         if not self.connected or self.ws is None or self.ws.closed:

@@ -28,6 +28,7 @@ class QQBot:
         self._stop = asyncio.Event()
         self._simulating = False
         self.last_reply = ""
+        self.last_error = ""
         self.stats = {"received": 0, "replied": 0, "silent": 0, "dropped": 0, "errors": 0}
 
     # -- lifecycle ---------------------------------------------------------
@@ -303,6 +304,8 @@ class QQBot:
             return
 
         sent = await self._send_bubbles(chat_type, chat_id, bubbles, reply_to=message_id)
+        if not sent:
+            return
         self.stats["replied"] += 1
         self.plugin.favor.observe(qq, text)
         self.plugin.mood.observe(text, 0.8)
@@ -362,6 +365,7 @@ class QQBot:
                     sent_ids.append(str(message_id))
             except Exception as exc:  # noqa: BLE001
                 self.stats["errors"] += 1
+                self.last_error = f"{type(exc).__name__}: {exc}"
                 if self.plugin.logger:
                     self.plugin.logger.warning("neko_qq: send failed: %s", exc)
                 break
@@ -509,4 +513,6 @@ class QQBot:
 
     # -- stats -------------------------------------------------------------
     def status(self) -> Dict[str, Any]:
-        return dict(self.stats)
+        data = dict(self.stats)
+        data["last_error"] = self.last_error
+        return data
