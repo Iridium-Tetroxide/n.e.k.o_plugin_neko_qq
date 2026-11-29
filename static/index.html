@@ -243,10 +243,11 @@
       <section class="tab" id="tab-reply">
         <div class="card">
           <h3>回复概率</h3>
-          <p class="hint">概率只作用于「普通消息」和「命中喜好关键词」的消息。被 @、被回复、命中唤醒词时永远回复（可在下面关闭）。0 表示从不，100 表示必回。</p>
+          <p class="hint">概率只作用于「普通消息」和「命中喜好关键词」的消息；普通消息的概率按群聊/私聊分开设置。被 @、被回复、命中唤醒词时永远回复（可在下面关闭）。0 表示从不，100 表示必回，-1 表示沿用旧的全局值。</p>
           <div class="grid two">
-            <label class="field"><span>普通消息回复概率（%）</span><input type="number" min="0" max="100" data-path="reply.normal_chance"></label>
-            <label class="field"><span>命中喜好时回复概率（%）</span><input type="number" min="0" max="100" data-path="reply.preference_chance"></label>
+            <label class="field"><span>群聊普通消息回复概率（%）</span><input type="number" min="-1" max="100" data-path="reply.group_chance"></label>
+            <label class="field"><span>私聊普通消息回复概率（%）</span><input type="number" min="-1" max="100" data-path="reply.private_chance"></label>
+            <label class="field"><span>命中喜好时回复概率（%，群聊/私聊共用）</span><input type="number" min="0" max="100" data-path="reply.preference_chance"></label>
             <label class="field"><span>喜好关键词</span><textarea data-path="reply.preference_keywords" data-type="list" rows="4" placeholder="一行一个，例如：猫娘、番剧、游戏"></textarea><small>消息包含其中任意一个就算「喜好相关」。</small></label>
             <label class="field"><span>唤醒词</span><textarea data-path="reply.wake_words" data-type="list" rows="4" placeholder="neko, neko酱, 猫猫"></textarea><small>出现这些词时当作被叫到。</small></label>
           </div>

@@ -48,6 +48,8 @@ DEFAULTS: Dict[str, Any] = {
     },
     "reply": {
         "normal_chance": 100,
+        "group_chance": 100,
+        "private_chance": 100,
         "preference_chance": 100,
         "preference_keywords": [],
         "wake_words": ["neko", "neko酱", "猫猫"],
@@ -256,6 +258,16 @@ class ConfigStore:
             try:
                 raw = json.loads(self.path.read_text(encoding="utf-8-sig"))
                 if isinstance(raw, dict):
+                    # Older configs had one shared normal-message probability.
+                    # Seed the per-chat-type copy from it so behaviour does not
+                    # change when the field is split in the UI.
+                    reply = raw.get("reply")
+                    if isinstance(reply, dict):
+                        legacy = reply.get("normal_chance", 100)
+                        if "group_chance" not in reply:
+                            reply["group_chance"] = legacy
+                        if "private_chance" not in reply:
+                            reply["private_chance"] = legacy
                     self.data = _deep_merge(DEFAULTS, raw)
                 else:
                     raise ValueError("config root is not an object")

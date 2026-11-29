@@ -218,6 +218,21 @@ class QQBot:
         lowered = (text or "").lower()
         return any(str(w).lower() in lowered for w in (self.plugin.cfg.get("reply.wake_words", []) or []) if str(w).strip())
 
+    def _normal_chance(self, cfg: Dict[str, Any], chat_type: str) -> float:
+        """Per-chat-type ordinary-message reply chance (-1 falls back to the legacy global)."""
+        key = "reply.group_chance" if chat_type == "group" else "reply.private_chance"
+        value = cfg.get(key)
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            value = -1.0
+        if value < 0:
+            try:
+                return float(cfg.get("reply.normal_chance", 100))
+            except (TypeError, ValueError):
+                return 100.0
+        return value
+
     # -- main handler ------------------------------------------------------
     async def _quoted_context(self, reply_id: Any) -> Tuple[str, List[str]]:
         """Return the text/images of the message this event quotes."""
@@ -331,7 +346,7 @@ class QQBot:
         elif pref:
             decision = "preference" if roll(cfg.get("reply.preference_chance", 100)) else "skip"
         else:
-            decision = "normal" if roll(cfg.get("reply.normal_chance", 100)) else "skip"
+            decision = "normal" if roll(self._normal_chance(cfg, chat_type)) else "skip"
 
         if decision == "skip":
             self.stats["silent"] += 1
