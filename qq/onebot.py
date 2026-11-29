@@ -24,6 +24,7 @@ class OneBotClient:
         self.self_id = ""
         self.nickname = ""
         self.last_error = ""
+        self.hint = ""
         self.last_event_at = 0.0
         self.connected_at = 0.0
         self.reconnects = 0
@@ -68,6 +69,7 @@ class OneBotClient:
             "self_id": self.self_id,
             "nickname": self.nickname,
             "last_error": self.last_error,
+            "hint": self.hint,
             "last_event_at": self.last_event_at,
             "connected_at": self.connected_at,
             "reconnects": self.reconnects,
@@ -78,9 +80,17 @@ class OneBotClient:
     async def _run(self) -> None:
         backoff = 2.0
         while not self._stop.is_set():
+            # SnowLuma 每次重新登录可能换 token；每次重连前都对一次，避免拿着旧 token 死循环。
+            sync = getattr(self.plugin, "_sync_snowluma_endpoint", None)
+            if callable(sync):
+                try:
+                    await sync()
+                except Exception:  # noqa: BLE001
+                    pass
             url = str(self.plugin.cfg.get("bot.onebot_ws", "") or "").strip()
             if not url:
                 self.last_error = "未填写 OneBot WebSocket 地址"
+                self.hint = "先在「连接与权限」里填写 SnowLuma / NapCat 的 WebSocket 地址"
                 await asyncio.sleep(5)
                 continue
             if self.session is None or self.session.closed:
@@ -101,6 +111,7 @@ class OneBotClient:
                     self.connected = True
                     self.connected_at = time.time()
                     self.last_error = ""
+                    self.hint = ""
                     backoff = 2.0
                     await self._on_open()
                     async for msg in ws:
@@ -112,6 +123,12 @@ class OneBotClient:
                 break
             except Exception as exc:  # noqa: BLE001
                 self.last_error = f"{type(exc).__name__}: {exc}"
+                if isinstance(exc, aiohttp.WSServerHandshakeError):
+                    self.hint = "token 不匹配（401）：点「重连 OneBot」会自动对齐 SnowLuma 当前 token。"
+                elif isinstance(exc, aiohttp.ClientConnectorError):
+                    self.hint = "端口拒绝连接：SnowLuma 里的 QQ 已掉线或客户端被关掉了，需要打开 SnowLuma 面板重新登录 QQ。"
+                else:
+                    self.hint = ""
                 if self.plugin.logger:
                     self.plugin.logger.debug("neko_qq: onebot connection error: %s", self.last_error)
             finally:

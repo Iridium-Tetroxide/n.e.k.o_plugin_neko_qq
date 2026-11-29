@@ -69,6 +69,7 @@ class NekoQQPlugin(NekoPluginBase):
         self.onebot.on_ready = self._on_onebot_ready
         self._started = False
         self._started_at = 0.0
+        self._background_started = False
         self._snowluma_task: Optional[asyncio.Task] = None
         self._supervisor_task: Optional[asyncio.Task] = None
 
@@ -108,7 +109,10 @@ class NekoQQPlugin(NekoPluginBase):
         try:
             await self.cfg.load()
             self.sqlite.init()
-            await self._apply_services()
+            # 不要在 startup 里起后台任务：宿主用 asyncio.run 跑这个钩子，
+            # 钩子返回后 loop 关闭，create_task 出来的连接/循环会被全部取消。
+            # 真正的启动在 _on_command_loop_start（宿主常驻 loop）里做。
+            self._background_started = False
             self._started = True
             self._started_at = __import__("time").time()
             if self.logger:
@@ -157,39 +161,39 @@ class NekoQQPlugin(NekoPluginBase):
             if self.logger:
                 self.logger.warning("neko_qq: snowluma endpoint sync failed: %s", exc)
         url = str(self.cfg.get("bot.onebot_ws", "") or "").strip()
-        if url and not self.onebot._task:
+        if url and (not self.onebot._task or self.onebot._task.done()):
             self.onebot.start()
         if not url and self.onebot._task:
             await self.onebot.stop()
-        if not self.bot._proactive_task:
+        if not self.bot._proactive_task or self.bot._proactive_task.done():
             self.bot.start()
-        if not self.qzone._task:
+        if not self.qzone._task or self.qzone._task.done():
             self.qzone.start()
-        if not self.bili._task:
+        if not self.bili._task or self.bili._task.done():
             self.bili.start()
-        if not self.mail._task:
+        if not self.mail._task or self.mail._task.done():
             self.mail.start()
         if self.cfg.get("snowluma.enabled", True) and self.cfg.get("snowluma.auto_start", False):
-            self._snowluma_task = asyncio.create_task(self._auto_snowluma())
-        self._supervisor_task = asyncio.create_task(self._supervise_onebot())
+            if not self._snowluma_task or self._snowluma_task.done():
+                self._snowluma_task = asyncio.create_task(self._auto_snowluma())
 
-    async def _supervise_onebot(self) -> None:
-        """Reloads can race the old WS shutdown; nudge a few reconnects."""
-        for _ in range(4):
-            await asyncio.sleep(2.5)
-            if self.onebot.connected:
-                return
-            if not str(self.cfg.get("bot.onebot_ws", "") or "").strip():
-                return
-            try:
-                await self.onebot.restart()
-                if self.logger:
-                    self.logger.info("neko_qq: onebot reconnect nudge")
-            except Exception as exc:  # noqa: BLE001
-                if self.logger:
-                    self.logger.warning("neko_qq: onebot nudge failed: %s", exc)
+    async def _on_command_loop_start(self) -> None:
+        """Host invokes this on its long-lived command loop (not the transient startup loop).
+
+        ``@lifecycle(startup)`` runs under ``asyncio.run``; every task created there is
+        cancelled when the hook returns.  All persistent loops must therefore be spawned here.
+        """
+        self._background_started = True
+        try:
+            await self._apply_services()
+            if self.logger:
+                self.logger.info("neko_qq: background services started on command loop")
+        except Exception as exc:  # noqa: BLE001
+            if self.logger:
+                self.logger.warning("neko_qq: background start failed: %s", exc)
 
     async def _stop_services(self) -> None:
+        self._background_started = False
         await self.onebot.stop()
         await self.bot.stop()
         await self.qzone.stop()
@@ -204,6 +208,15 @@ class NekoQQPlugin(NekoPluginBase):
 
     # -- state -------------------------------------------------------------
     async def _state(self) -> Dict[str, Any]:
+        if not self._background_started:
+            # Older hosts may not call _on_command_loop_start; an entry handler also
+            # runs on the long-lived loop, so this is a safe place to revive services.
+            self._background_started = True
+            try:
+                await self._apply_services()
+            except Exception as exc:  # noqa: BLE001
+                if self.logger:
+                    self.logger.warning("neko_qq: lazy background start failed: %s", exc)
         cfg = self.cfg.redacted()
         return {
             "config": cfg,

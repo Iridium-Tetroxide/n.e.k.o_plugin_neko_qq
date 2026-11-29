@@ -186,3 +186,9 @@ SnowLuma 自己带 QQ 登录和 OneBot 网关，可以替代 NapCat。官方 EUL
 - 预设词库来自旧 bot 的 `生图预设词库.json`，共 9 个角色（GPT 白龙前辈、Claude 橙发文学大小姐、Gemini、Grok、DeepSeek、Kimi、Mistral、GLM、千问）。描述以角色名或别名开头时会自动补上该角色的外观描述，例如 `/生图 GPT 在咖啡店看书`。
 - 生成的文件保存在 `data/images/`，通过 OneBot 以 base64 图片消息发送；演练模式或「不上 QQ 先试跑」不会真的生图。
 - 调试入口：`image_status`、`image_test`、`image_presets`，以及隐藏的 `debug_image_send`（直接跑一遍生图 + 发送）。
+
+## 19. 断线与重连
+
+- **端口拒绝连接**：SnowLuma 里的 QQ 掉线或客户端被关，OneBot 端口随会话关闭；插件无法替 QQ 登录，请打开 SnowLuma 面板重新登录 bot QQ，再在进程上点一次“加载”。
+- **token 不匹配（401）**：点「重连 OneBot」；插件每次连接前都会先读取 SnowLuma 当前账号的 onebot 配置并对齐 token。
+- 插件在宿主常驻循环里自动重连，重载插件后无需手动点按；QQ 客户端本身掉线时仍需人工扫码登录。

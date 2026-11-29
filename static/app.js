@@ -583,7 +583,7 @@
     const dot = $('#conn-dot');
     if (dot) dot.className = 'dot ' + (ob.connected ? 'on' : 'off');
     text('conn-text', ob.connected ? ('在线' + (ob.nickname ? ' · ' + ob.nickname : '')) : '离线');
-    text('conn-detail', [ob.url, ob.last_error].filter(Boolean).join(' · '));
+    text('conn-detail', [ob.url, ob.hint || ob.last_error].filter(Boolean).join(' · '));
     const badge = $('#conn-badge');
     if (badge) badge.className = 'badge ' + (ob.connected ? 'ok' : 'bad');
 
@@ -599,7 +599,7 @@
     text('data-dir', S.data_dir || '—');
     text('adv-onebot', ob.connected
       ? '已连接 · ' + (ob.nickname || ob.self_id || '') + ' · ' + (ob.url || '')
-      : '未连接 · ' + (ob.last_error || '等待 NapCat / OneBot') + ' · ' + (ob.url || ''));
+      : '未连接 · ' + (ob.hint || ob.last_error || '等待 NapCat / OneBot') + ' · ' + (ob.url || ''));
 
     const dump = $('#config-dump');
     if (dump) dump.textContent = JSON.stringify(S.config || {}, null, 2);
