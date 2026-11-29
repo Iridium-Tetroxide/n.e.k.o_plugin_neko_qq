@@ -1057,6 +1057,75 @@
     }
   }
 
+  async function loadMailBindings() {
+    const box = $('#mail-bindings');
+    const note = $('#mail-binding-note');
+    if (!box) return;
+    if (note) note.textContent = '读取中…';
+    try {
+      const result = await runEntry('mail_bindings', {}, 30000);
+      renderMailBindings(result.bindings || []);
+    } catch (err) {
+      box.textContent = '读取失败：' + err.message;
+      if (note) note.textContent = '';
+    }
+  }
+
+  function renderMailBindings(rows) {
+    const box = $('#mail-bindings');
+    const note = $('#mail-binding-note');
+    if (!box) return;
+    box.innerHTML = '';
+    if (note) note.textContent = rows.length ? rows.length + ' 个邮箱' : '';
+    if (!rows.length) {
+      box.textContent = '暂无绑定';
+      return;
+    }
+    const table = document.createElement('table');
+    table.className = 'table';
+    const head = document.createElement('thead');
+    const hr = document.createElement('tr');
+    ['邮箱', 'QQ', '昵称', '状态', '绑定时间', ''].forEach((label) => {
+      const th = document.createElement('th');
+      th.textContent = label;
+      hr.appendChild(th);
+    });
+    head.appendChild(hr);
+    table.appendChild(head);
+    const body = document.createElement('tbody');
+    rows.forEach((row) => {
+      const tr = document.createElement('tr');
+      const verified = row.status === 'verified';
+      [row.email || '', row.qq || '', row.name || '—', verified ? '已绑定' : '待验证', row.verified || row.created || ''].forEach((value) => {
+        const td = document.createElement('td');
+        td.textContent = value;
+        tr.appendChild(td);
+      });
+      const action = document.createElement('td');
+      const btn = document.createElement('button');
+      btn.className = 'btn danger';
+      btn.textContent = '解绑';
+      btn.dataset.unbindEmail = row.email || '';
+      action.appendChild(btn);
+      tr.appendChild(action);
+      body.appendChild(tr);
+    });
+    table.appendChild(body);
+    box.appendChild(table);
+  }
+
+  async function actMailUnbind(email) {
+    if (!email) return;
+    if (!window.confirm('确定解绑 ' + email + '？解绑后该邮箱的来信不会再记入对应 QQ 的个人记忆。')) return;
+    try {
+      await runEntry('mail_unbind', { email }, 30000);
+      toast('已解绑', 'ok');
+      await loadMailBindings();
+    } catch (err) {
+      toast('解绑失败：' + err.message, 'err');
+    }
+  }
+
   async function actMailStatus() {
     try {
       const result = await runEntry('mail_status', {}, 60000);
@@ -1249,6 +1318,7 @@
     if (name === 'chat') loadChats();
     if (name === 'image') loadImageMeta();
     if (name === 'memory') loadMemoryOverview();
+    if (name === 'mail') loadMailBindings();
   }
 
   function bind() {
@@ -1328,9 +1398,15 @@
         'bili-run': actBiliRun,
         'mail-status': actMailStatus,
         'mail-check': actMailCheck,
+        'mail-bindings': loadMailBindings,
       };
       const fn = handlers[act];
       if (fn) fn();
+    });
+
+    document.addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-unbind-email]');
+      if (btn) actMailUnbind(btn.dataset.unbindEmail || '');
     });
 
     // 全局提示：别把未保存的修改丢掉

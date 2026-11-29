@@ -249,3 +249,31 @@ def looks_like_silence(text: str, marker: str) -> bool:
 def first_line(text: str, limit: int = 80) -> str:
     line = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
     return line[:limit]
+
+
+FAVOR_TAG_RE = re.compile(r"<favor>\s*[+-]?\d+(?:\.\d+)?\s*</favor>", re.IGNORECASE)
+
+
+def strip_favor_tags(text: str) -> str:
+    """Remove hidden favor tags that leak from the shared persona prompt."""
+    return FAVOR_TAG_RE.sub("", text or "").strip()
+
+
+_QUOTE_CUT_RE = re.compile(
+    r"(^-{2,}\s*(?:原始邮件|Original Message)\s*-{2,}$)|(^在\s*.{0,120}\s*写道[:：]\s*$)|(^On\s.+wrote:\s*$)",
+    re.IGNORECASE,
+)
+
+
+def strip_quoted_body(text: str) -> str:
+    """Drop quoted history from an email body so the model answers only the new text."""
+    kept: List[str] = []
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        if _QUOTE_CUT_RE.match(stripped):
+            break
+        if stripped.startswith(">"):
+            continue
+        kept.append(line)
+    cleaned = "\n".join(kept).strip()
+    return cleaned or (text or "").strip()

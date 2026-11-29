@@ -100,6 +100,17 @@ class Store:
                     ts REAL NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS mail_bindings (
+                    email TEXT PRIMARY KEY,
+                    qq TEXT NOT NULL DEFAULT '',
+                    code TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_ts REAL NOT NULL,
+                    verified_ts REAL NOT NULL DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_mail_bindings_qq ON mail_bindings(qq);
+                CREATE INDEX IF NOT EXISTS idx_mail_bindings_code ON mail_bindings(code);
+
                 CREATE TABLE IF NOT EXISTS qzone_log (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     content TEXT DEFAULT '',
@@ -373,6 +384,61 @@ class Store:
         with self._conn() as conn:
             rows = conn.execute("SELECT * FROM mail_log ORDER BY ts DESC LIMIT ?", (max(1, int(limit)),)).fetchall()
         return [dict(r) for r in rows]
+
+    # -- mail bindings -----------------------------------------------------
+    def get_mail_binding(self, email: str) -> Optional[Dict[str, Any]]:
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM mail_bindings WHERE email=?", (email or "",)).fetchone()
+        return dict(row) if row else None
+
+    def mail_binding_by_qq(self, qq: Any) -> Optional[Dict[str, Any]]:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM mail_bindings WHERE qq=? AND status='verified' ORDER BY verified_ts DESC LIMIT 1",
+                (str(qq or ""),),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def mail_binding_by_code(self, code: str) -> Optional[Dict[str, Any]]:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM mail_bindings WHERE code=? AND status='pending' ORDER BY created_ts DESC LIMIT 1",
+                (str(code or "").strip(),),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def upsert_mail_binding(self, email: str, qq: Any, code: str, status: str = "pending") -> None:
+        now = time.time()
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO mail_bindings(email, qq, code, status, created_ts, verified_ts) VALUES (?,?,?,?,?,?) "
+                "ON CONFLICT(email) DO UPDATE SET qq=excluded.qq, code=excluded.code, status=excluded.status, "
+                "created_ts=excluded.created_ts, verified_ts=excluded.verified_ts",
+                (
+                    email or "",
+                    str(qq or ""),
+                    code or "",
+                    status,
+                    now,
+                    now if status == "verified" else 0.0,
+                ),
+            )
+
+    def verify_mail_binding(self, email: str, qq: Any) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE mail_bindings SET status='verified', code='', verified_ts=? WHERE email=? AND qq=?",
+                (time.time(), email or "", str(qq or "")),
+            )
+
+    def list_mail_bindings(self) -> List[Dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM mail_bindings ORDER BY status DESC, verified_ts DESC, created_ts DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_mail_binding(self, email: str) -> None:
+        with self._conn() as conn:
+            conn.execute("DELETE FROM mail_bindings WHERE email=?", (email or "",))
 
     # -- qzone -------------------------------------------------------------
     def log_qzone(self, content: str, tid: str = "") -> None:

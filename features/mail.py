@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import imaplib
+import re
+import secrets
 import smtplib
 import ssl
 import time
@@ -12,10 +14,11 @@ from email.message import EmailMessage
 from email.parser import BytesParser
 from typing import Any, Dict, List, Optional
 
-from ..core.util import fmt_ts, html_to_text, truncate_chars
+from ..core.util import fmt_ts, html_to_text, strip_favor_tags, strip_quoted_body, truncate_chars
 
 LIMIT_WINDOWS = {"10m": 600, "1h": 3600, "5h": 18000, "1d": 86400}
 LIMIT_LABELS = {"10m": "十分钟", "1h": "一小时", "5h": "五小时", "1d": "一天"}
+BIND_RE = re.compile(r"绑定\s*QQ\s*[:：]?\s*(\d{5,12})", re.IGNORECASE)
 
 
 def _decode(value: Any) -> str:
@@ -270,8 +273,9 @@ class MailService:
                 if not gate["allowed"]:
                     skipped_limit += 1
                     break
+                raw_body = row["body"]
                 subject = truncate_chars(row["subject"], cfg.get("mail.max_title_chars", 0))
-                body = truncate_chars(row["body"], cfg.get("mail.max_body_chars", 0))
+                body = truncate_chars(strip_quoted_body(raw_body), cfg.get("mail.max_body_chars", 0))
                 sender_address = self._sender_address(row["from"])
                 entry: Dict[str, Any] = {
                     "uid": uid,
@@ -281,19 +285,61 @@ class MailService:
                     "date": row["date"],
                     "replied": False,
                 }
-                if cfg.get("mail.auto_reply", False) and sender_address and not cfg.get("dry_run", False):
-                    try:
-                        text = await self._compose_reply(sender_address, subject, body)
-                        if text:
+                binding = self.plugin.sqlite.get_mail_binding(sender_address) if sender_address else None
+                intent = BIND_RE.search(raw_body or "")
+                auto = bool(cfg.get("mail.auto_reply", False)) and bool(sender_address) and not cfg.get("dry_run", False)
+                if intent and sender_address:
+                    qq = intent.group(1)
+                    text, status = self._binding_reply(sender_address, qq, binding)
+                    entry["binding"] = status
+                    if auto and text:
+                        try:
                             await asyncio.to_thread(
-                                self._reply_sync, cfg, sender_address, subject, text, row["message_id"]
+                                self._reply_sync, cfg, sender_address, subject or "绑定 QQ", text, row["message_id"]
                             )
                             entry["replied"] = True
                             entry["reply_text"] = text
                             replies += 1
-                    except Exception as exc:  # noqa: BLE001
-                        entry["reply_error"] = str(exc)
-                        self.last_error = str(exc)
+                        except Exception as exc:  # noqa: BLE001
+                            entry["reply_error"] = str(exc)
+                            self.last_error = str(exc)
+                elif not binding or binding.get("status") != "verified":
+                    text = self._bind_required_text(sender_address)
+                    entry["binding"] = "required"
+                    if auto and text:
+                        try:
+                            await asyncio.to_thread(
+                                self._reply_sync, cfg, sender_address, subject or "绑定 QQ", text, row["message_id"]
+                            )
+                            entry["replied"] = True
+                            entry["reply_text"] = text
+                            replies += 1
+                        except Exception as exc:  # noqa: BLE001
+                            entry["reply_error"] = str(exc)
+                            self.last_error = str(exc)
+                else:
+                    qq = str(binding.get("qq") or "")
+                    entry["binding"] = "verified"
+                    entry["qq"] = qq
+                    if auto:
+                        try:
+                            text = await self._compose_reply(sender_address, subject, body, qq=qq)
+                            if text:
+                                await asyncio.to_thread(
+                                    self._reply_sync, cfg, sender_address, subject, text, row["message_id"]
+                                )
+                                entry["replied"] = True
+                                entry["reply_text"] = text
+                                replies += 1
+                        except Exception as exc:  # noqa: BLE001
+                            entry["reply_error"] = str(exc)
+                            self.last_error = str(exc)
+                    if qq and body:
+                        try:
+                            note = f"邮件《{subject}》来自 {sender_address}：{truncate_chars(body, 240)}"
+                            self.plugin.sqlite.add_memory("personal", qq, note, kind="mail")
+                        except Exception:  # noqa: BLE001
+                            pass
                 self.plugin.sqlite.mark_mail_seen(uid)
                 self.plugin.sqlite.log_mail(uid, row["from"], row["subject"], bool(entry.get("replied")))
                 if cfg.get("mail.mark_seen", True) and not cfg.get("dry_run", False):
@@ -322,7 +368,7 @@ class MailService:
             return text.split("<", 1)[1].split(">", 1)[0].strip()
         return text.strip()
 
-    async def _compose_reply(self, sender: str, subject: str, body: str) -> str:
+    async def _compose_reply(self, sender: str, subject: str, body: str, qq: Any = None) -> str:
         cfg = self.plugin.cfg
         template = str(cfg.get("mail.auto_reply_template", "") or "")
         if template.strip():
@@ -332,14 +378,111 @@ class MailService:
                 .replace("{body}", body)
                 .replace("{name}", self.plugin.persona.name())
             )
-            return text.strip()
-        provider = self.plugin.llm.resolve("private", sender)
+            return strip_favor_tags(text)
+        provider = self.plugin.llm.resolve("private", qq or sender)
         if not provider:
             return ""
-        system = self.plugin.persona.system_prompt("private", sender, sender)
-        messages = self.plugin.persona.mail_reply_prompt(subject, body, sender)
+        system = self.plugin.persona.mail_system_prompt(qq, sender)
+        messages = self.plugin.persona.mail_reply_prompt(subject, strip_quoted_body(body), sender)
         answer = await self.plugin.llm.complete(provider, system, messages, max_tokens=400)
-        return (answer or "").strip()
+        return strip_favor_tags(answer or "")
+
+    # -- email binding -----------------------------------------------------
+    @staticmethod
+    def _new_code() -> str:
+        return "".join(str(secrets.randbelow(10)) for _ in range(8))
+
+    def _binding_reply(self, email: str, qq: str, binding: Optional[Dict[str, Any]]) -> tuple[str, str]:
+        if binding and binding.get("status") == "verified":
+            if str(binding.get("qq")) == str(qq):
+                return (f"这个邮箱已经和 QQ {qq} 绑定好了，不需要重复绑定。", "already")
+            return (
+                f"这个邮箱已经绑定 QQ {binding.get('qq')}。一个邮箱只能绑一个 QQ；"
+                "如果要更换，请先在插件设置页解绑，再重新发信申请。",
+                "conflict-email",
+            )
+        other = self.plugin.sqlite.mail_binding_by_qq(qq)
+        if other and str(other.get("email", "")).lower() != email.lower():
+            return (f"QQ {qq} 已经绑定了邮箱 {other.get('email')}，一个 QQ 只能绑一个邮箱。", "conflict-qq")
+        code = self._new_code()
+        self.plugin.sqlite.upsert_mail_binding(email, qq, code, "pending")
+        text = (
+            f"已经收到绑定请求：{email} → QQ {qq}\n\n"
+            f"验证码：{code}\n\n"
+            "请在 24 小时内用这个 QQ 完成验证：\n"
+            f"· 私聊我，发送：验证码 {code}\n"
+            f"· 或者在群里 @我，发送：验证码 {code}\n\n"
+            f"验证通过后，这个邮箱的来信会记入 QQ {qq} 的个人记忆，和 QQ 聊天共用同一份记忆；"
+            "一个邮箱只能绑定一个 QQ。\n"
+            "验证完成前，我不会读取或回复邮件正文。\n\n"
+            "如果这不是你本人的操作，忽略这封邮件即可。"
+        )
+        return (text, "pending")
+
+    def _bind_required_text(self, email: str) -> str:
+        return (
+            f"这个邮箱（{email}）还没有绑定 QQ，所以我暂时不会读取或回复邮件内容。\n\n"
+            "绑定方法：直接回复这封邮件，在正文里写一行：\n"
+            "绑定QQ：你的QQ号\n\n"
+            "我会回一封带 8 位验证码的邮件；用这个 QQ 私聊我，或在群里 @我 发送"
+            "「验证码 XXXXXXXX」即可完成绑定。\n"
+            "一个邮箱只能绑定一个 QQ，绑定后邮件会记入该 QQ 的个人记忆。"
+        )
+
+    async def verify_code(self, code: str, qq: Any) -> Optional[Dict[str, Any]]:
+        """Called from the QQ message handler; returns a reply string when the code matched."""
+        pending = self.plugin.sqlite.mail_binding_by_code(code)
+        if not pending:
+            return None
+        if time.time() - float(pending.get("created_ts") or 0) > 86400:
+            return {"ok": False, "text": "这个验证码已经过期了，请重新发一封邮件申请绑定。"}
+        if str(pending.get("qq")) != str(qq):
+            return {"ok": False, "text": "这个验证码不是发给当前 QQ 的，请用收到验证码的那个 QQ 来验证。"}
+        email = str(pending.get("email") or "")
+        other = self.plugin.sqlite.mail_binding_by_qq(qq)
+        if other and str(other.get("email", "")).lower() != email.lower():
+            return {"ok": False, "text": f"这个 QQ 已经绑定了邮箱 {other.get('email')}，请先在设置页解绑。"}
+        self.plugin.sqlite.verify_mail_binding(email, qq)
+        try:
+            await self.notify_binding_verified(email, qq)
+        except Exception as exc:  # noqa: BLE001
+            self.last_error = str(exc)
+        return {
+            "ok": True,
+            "email": email,
+            "text": (
+                f"绑定成功：{email} ↔ QQ {qq}。\n"
+                "以后这个邮箱的来信会记进你的个人记忆里，和 QQ 聊天共用；邮件回复也会用这份记忆。"
+            ),
+        }
+
+    async def notify_binding_verified(self, email: str, qq: Any) -> None:
+        cfg = self.plugin.cfg
+        if not self.configured() or cfg.get("dry_run", False):
+            return
+        text = (
+            f"绑定成功：{email} ↔ QQ {qq}。\n\n"
+            "之后这个邮箱的来信会记入该 QQ 的个人记忆，和 QQ 聊天共用；"
+            "发信时请继续在标题或正文开头保留 "
+            f"{self._prefix()}。"
+        )
+        await asyncio.to_thread(self._reply_sync, cfg, email, "绑定成功", text, "")
+
+    def bindings(self) -> List[Dict[str, Any]]:
+        rows = self.plugin.sqlite.list_mail_bindings()
+        for row in rows:
+            qq = str(row.get("qq") or "")
+            row["name"] = self.plugin.sqlite.latest_name(qq) if qq else ""
+            row["created"] = fmt_ts(row.get("created_ts"))
+            row["verified"] = fmt_ts(row.get("verified_ts")) if row.get("verified_ts") else ""
+        return rows
+
+    def unbind(self, email: str) -> Dict[str, Any]:
+        row = self.plugin.sqlite.get_mail_binding(email)
+        if not row:
+            return {"ok": False, "error": "没有这个邮箱的绑定记录"}
+        self.plugin.sqlite.delete_mail_binding(email)
+        return {"ok": True, "email": email}
 
     async def _notify(self, entries: List[Dict[str, Any]]) -> None:
         cfg = self.plugin.cfg

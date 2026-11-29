@@ -819,6 +819,36 @@ class NekoQQPlugin(NekoPluginBase):
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"查收失败: {exc}"))
 
+    @plugin_entry(id="mail_bindings", name="邮箱绑定", description="查看邮箱与 QQ 的绑定关系。", timeout=30.0)
+    async def mail_bindings(self, **_):
+        try:
+            return Ok({"bindings": self.mail.bindings()})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取失败: {exc}"))
+
+    @plugin_entry(id="mail_unbind", name="解绑邮箱", description="解除一个邮箱与 QQ 的绑定。", timeout=30.0)
+    async def mail_unbind(self, email: str = "", **_):
+        try:
+            if not (email or "").strip():
+                return Err(SdkError("请填写要解绑的邮箱地址"))
+            return Ok(self.mail.unbind(email.strip()))
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"解绑失败: {exc}"))
+
+    @plugin_entry(
+        id="debug_mail_compose",
+        name="测试邮件回复",
+        description="调试用：给一封模拟来信生成回信正文，不发送邮件。",
+        timeout=120.0,
+        metadata={"agent_hidden": True},
+    )
+    async def debug_mail_compose(self, subject: str = "", body: str = "", qq: str = "", **_):
+        try:
+            text = await self.mail._compose_reply("tester@example.com", subject or "测试邮件", body or "", qq=qq or None)
+            return Ok({"reply": text, "favor_tag": "<favor" in (text or "").lower()})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"生成失败: {exc}"))
+
     @plugin_entry(
         id="debug_image_send",
         name="测试生图并发送",

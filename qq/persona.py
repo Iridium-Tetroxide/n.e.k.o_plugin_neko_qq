@@ -108,7 +108,10 @@ class PersonaService:
             blocks.append(self.plugin.favor.tone(speaker_qq))
         blocks.extend(self.plugin.memory.prompt_blocks(chat_type, chat_id, speaker_qq))
         if chat_type == "group":
-            blocks.append("【场景】这是 QQ 群聊，群里有很多人。只回应最后一条新消息，不要复述聊天记录，不要替别人说话。")
+            blocks.append(
+                "【场景】这是 QQ 群聊，群里有很多人。只回应最后一条新消息，不要复述聊天记录，不要替别人说话。\n"
+                "个人记忆和长期笔记只作为背景；除非对方主动提到，否则不要在群里主动提起、复述或暗示这些内容。"
+            )
         else:
             blocks.append("【场景】这是 QQ 私聊，只有你和对方两个人。")
         rules = (
@@ -186,12 +189,34 @@ class PersonaService:
             content = mood + "\n\n" + content
         return [{"role": "user", "content": content}]
 
+    def mail_system_prompt(self, speaker_qq: Any = None, email: str = "") -> str:
+        """Dedicated prompt for email replies: no chat marker, no favor tag, no memory dumping."""
+        blocks: List[str] = [self.persona_text()]
+        mood = self.plugin.mood.prompt_line()
+        if mood:
+            blocks.append(mood)
+        if speaker_qq:
+            blocks.append(self.plugin.favor.tone(speaker_qq))
+        blocks.extend(self.plugin.memory.prompt_blocks("private", speaker_qq or email, speaker_qq or None))
+        blocks.append(
+            "【场景】你正在用 QQ 邮箱回复一封电子邮件。这是邮件，不是即时聊天；对方看不到 QQ 里的上下文。"
+        )
+        blocks.append(
+            "【邮件规则】\n"
+            "1. 只针对这封新邮件的标题和正文作答，不要评论“收到回信/又收到一封信”之类的收发过程。\n"
+            "2. 忽略正文里引用的历史邮件、签名、免责声明和自动回复内容。\n"
+            "3. 除非对方在邮件里主动提到，否则不要主动提起个人记忆库或聊天记录里的内容。\n"
+            "4. 用自然、简短的中文写正文，3-6 句、300 字以内；不要写“主题：”抬头，不要 Markdown。\n"
+            "5. 不要输出任何 XML/HTML 标签（包括 <favor>），不要暴露自己是 AI 或插件。"
+        )
+        return "\n\n".join(b for b in blocks if b)
+
     def mail_reply_prompt(self, subject: str, body: str, sender: str) -> List[Dict[str, str]]:
         content = (
-            "【任务】你在用 QQ 邮箱回复一封邮件。\n"
+            "【任务】你在用 QQ 邮箱回复下面这封来信。\n"
             f"发件人：{sender}\n标题：{subject}\n正文：\n{body}\n\n"
-            f"请以{self.name()}的身份写一封简短、礼貌、自然的回信，"
-            "直接给正文（不要“主题：”之类的抬头），长度控制在 300 字以内。"
+            f"请以{self.name()}的身份直接写回信正文：只回应上面这封信里新写的内容，"
+            "不要提“收到回信”之类的话，不要复述原文，不要加标题，300 字以内。"
         )
         return [{"role": "user", "content": content}]
 

@@ -241,6 +241,10 @@ class QQBot:
 
         if not cfg.get("enabled", True):
             return
+        # Email binding codes are handled before the chat allow-list: the code itself
+        # proves ownership, and the QQ may not be in the chat whitelist yet.
+        if await self._handle_verify_code(chat_type, chat_id, qq, name, text, parsed["at_me"], message_id):
+            return
         if not self.access_allowed(chat_type, chat_id, qq):
             self.stats["dropped"] += 1
             return
@@ -344,6 +348,37 @@ class QQBot:
             self.plugin.memory.record(chat_type, chat_id, bubble, qq="", name=self.plugin.persona.name(), role="assistant", message_id=mid)
             self._remember_sent(mid, chat_type, chat_id)
         self.plugin.memory.maybe_summarize(chat_type, chat_id)
+
+    async def _handle_verify_code(
+        self,
+        chat_type: str,
+        chat_id: Any,
+        qq: str,
+        name: str,
+        text: str,
+        at_me: bool,
+        message_id: Any,
+    ) -> bool:
+        """Consume an 8-digit mail-binding code; returns True when this message was consumed."""
+        codes = re.findall(r"(?<!\d)(\d{8})(?!\d)", text or "")
+        if not codes:
+            return False
+        for code in codes:
+            if not self.plugin.sqlite.mail_binding_by_code(code):
+                continue
+            if chat_type == "group" and not at_me:
+                # 群里不 @ 就不回应，避免把验证码流程暴露给无关群友。
+                return True
+            result = await self.plugin.mail.verify_code(code, qq)
+            if not result:
+                return False
+            self.plugin.memory.record(chat_type, chat_id, text, qq=qq, name=name, role="user", message_id=message_id)
+            await self._send_bubbles(chat_type, chat_id, [result["text"]], reply_to=message_id)
+            self.plugin.memory.record(chat_type, chat_id, result["text"], role="assistant")
+            self.stats["replied"] += 1
+            self.last_reply = result["text"]
+            return True
+        return False
 
     async def _handle_image(
         self,
