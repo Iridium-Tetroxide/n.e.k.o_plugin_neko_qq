@@ -34,6 +34,7 @@ from .features.bili import BiliService
 from .features.imagegen import ImageError, ImageService
 from .features.mail import MailService
 from .features.qzone import QzoneService
+from .features.report import ReportService
 from .features.snowluma import SnowLumaService
 from .qq.bot import QQBot
 from .qq.memory import MemoryService
@@ -64,6 +65,7 @@ class NekoQQPlugin(NekoPluginBase):
         self.qzone = QzoneService(self)
         self.bili = BiliService(self)
         self.mail = MailService(self)
+        self.report = ReportService(self)
         self.snowluma = SnowLumaService(self)
         self.onebot.on_event = self.bot.on_event
         self.onebot.on_ready = self._on_onebot_ready
@@ -141,6 +143,10 @@ class NekoQQPlugin(NekoPluginBase):
             if task and not task.done():
                 task.cancel()
         await self._stop_services()
+        try:
+            self.report.stop()
+        except Exception:  # noqa: BLE001
+            pass
         try:
             await self.image.close()
         except Exception:  # noqa: BLE001
@@ -259,6 +265,7 @@ class NekoQQPlugin(NekoPluginBase):
                 "last_check": self.mail.last_check,
                 "recent": self.sqlite.recent_mail(6),
             },
+            "report": self.report.status(),
             "snowluma": await self.snowluma.status(),
             "data_dir": str(self.data_dir),
             "started": self._started,
@@ -902,6 +909,62 @@ class NekoQQPlugin(NekoPluginBase):
             return Ok(self.mail.reset_quota())
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"重置失败: {exc}"))
+
+    @plugin_entry(id="report_status", name="汇报状态", description="查看汇报开关、关键词、等待时间、收件方式与最近一次汇报。", timeout=60.0)
+    async def report_status(self, **_):
+        try:
+            return Ok(self.report.status())
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取汇报状态失败: {exc}"))
+
+    @plugin_entry(
+        id="report_preview",
+        name="预览汇报",
+        description="调试用：把某个会话最近 24 小时的记录整理成汇报草稿，但不发送。",
+        timeout=120.0,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "chat_type": {"type": "string", "enum": ["private", "group"], "default": "group"},
+                "chat_id": {"type": "string"},
+                "limit": {"type": "integer", "default": 80},
+            },
+            "required": ["chat_id"],
+        },
+        metadata={"agent_hidden": True},
+    )
+    async def report_preview(self, chat_type: str = "group", chat_id: str = "", limit: int = 80, **_):
+        try:
+            if not str(chat_id or "").strip():
+                return Err(SdkError("请填写群号或 QQ 号"))
+            return Ok(await self.report.preview(chat_type, chat_id, limit))
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"预览失败: {exc}"))
+
+    @plugin_entry(
+        id="report_now",
+        name="立即汇报",
+        description="调试用：跳过等待，把某个会话最近 24 小时的记录汇总后发给主人。",
+        timeout=240.0,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "chat_type": {"type": "string", "enum": ["private", "group"], "default": "group"},
+                "chat_id": {"type": "string"},
+            },
+            "required": ["chat_id"],
+        },
+        metadata={"agent_hidden": True},
+    )
+    async def report_now(self, chat_type: str = "group", chat_id: str = "", **_):
+        try:
+            if not str(chat_id or "").strip():
+                return Err(SdkError("请填写群号或 QQ 号"))
+            if not self.cfg.get("report.enabled", False):
+                return Err(SdkError("汇报功能没开"))
+            return Ok(await self.report.force(chat_type, chat_id))
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"汇报失败: {exc}"))
 
     @plugin_entry(
         id="debug_mail_compose",

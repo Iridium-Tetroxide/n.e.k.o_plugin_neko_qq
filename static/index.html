@@ -19,6 +19,7 @@
       <button data-tab="models"><span class="ico">✦</span><span>模型</span></button>
       <button data-tab="persona"><span class="ico">☾</span><span>人设</span></button>
       <button data-tab="reply"><span class="ico">✉</span><span>回复</span></button>
+      <button data-tab="report"><span class="ico">▥</span><span>汇报</span></button>
       <button data-tab="proactive"><span class="ico">◇</span><span>主动回复</span></button>
       <button data-tab="chat"><span class="ico">❐</span><span>聊天</span></button>
       <button data-tab="image"><span class="ico">✧</span><span>生图</span></button>
@@ -273,6 +274,47 @@
         </div>
       </section>
 
+      <!-- report -->
+      <section class="tab" id="tab-report">
+        <div class="card">
+          <h3>汇报</h3>
+          <p class="hint">监听 bot 能看到的群聊和私聊。消息里出现汇报关键词时开始计时，默认 300 秒内没有再次触发就发送汇总；如果又触发了，会从第一次触发到第二次触发之间的消息一起整理，等待时间重新计算。</p>
+          <label class="switch"><input type="checkbox" data-path="report.enabled"><span class="track"></span><b>启用汇报</b></label>
+          <div class="grid two" style="margin-top:12px">
+            <label class="field"><span>汇报关键词（参考）</span><textarea data-path="report.keywords" data-type="list" rows="4" placeholder="一行一个，例如：记一下、待办、汇报、总结"></textarea><small>只作为触发和整理方向的参考，具体哪些内容值得汇报由模型判断。</small></label>
+            <label class="field"><span>等待时间（秒）</span><input type="number" min="10" max="3600" data-path="report.delay_sec"><small>最后一次触发后等待这么久再汇报；期间再次触发会重新计时。</small></label>
+            <label class="field"><span>收件方式</span>
+              <select data-path="report.channel">
+                <option value="private">QQ 私聊</option>
+                <option value="email">邮件</option>
+                <option value="both">私聊 + 邮件</option>
+                <option value="random">随机（由模型判断）</option>
+              </select>
+              <small>随机模式下，模型会根据汇报长短和内容选择私聊或邮件。</small>
+            </label>
+            <label class="field"><span>汇报邮箱</span><input type="text" data-path="report.email" placeholder="留空则用主人 QQ 已绑定的邮箱"><small>邮件方式需要先在 QQ 邮箱里配好 SMTP 授权码。</small></label>
+            <label class="field"><span>最多整理多少条消息</span><input type="number" min="10" max="300" data-path="report.max_messages"></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>预览与测试</h3>
+          <p class="hint">选一个会话，把最近 24 小时的记录整理成汇报草稿。预览不会发送，也不会消耗邮件额度。</p>
+          <div class="grid two">
+            <label class="field"><span>会话类型</span>
+              <select id="report-type"><option value="group">群聊</option><option value="private">私聊</option></select>
+            </label>
+            <label class="field"><span>群号 / QQ 号</span><input type="text" id="report-chat" placeholder="例如 1135076008"></label>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <button class="btn" data-act="report-preview">预览汇报</button>
+            <button class="btn" data-act="report-now">立即汇报一次</button>
+          </div>
+          <p class="hint" id="report-last">还没有汇报记录。</p>
+          <pre class="log" id="report-result" hidden></pre>
+        </div>
+      </section>
+
       <!-- proactive -->
       <section class="tab" id="tab-proactive">
         <div class="card">
@@ -381,11 +423,17 @@
             <h3 style="margin:0">全部记忆</h3>
             <span class="muted" id="mem-count">读取中…</span>
           </div>
-          <p class="hint">按会话分组显示所有长期记忆，点「编辑」可以直接改内容。手动添加的也会出现在这里。</p>
-          <div class="row" style="margin-bottom:10px">
-            <button class="btn" data-act="mem-refresh">刷新</button>
+          <div class="row between" style="margin-bottom:6px">
+            <span class="hint" style="margin:0">按会话分组显示所有长期记忆，点开后再看内容。</span>
+            <button class="btn small" id="mem-toggle" data-act="mem-toggle">展开</button>
           </div>
-          <div id="mem-groups" class="muted">读取中…</div>
+          <div id="mem-body" hidden>
+            <p class="hint">点「编辑」可以直接改内容，手动添加的也会出现在这里。</p>
+            <div class="row" style="margin-bottom:10px">
+              <button class="btn" data-act="mem-refresh">刷新</button>
+            </div>
+            <div id="mem-groups" class="muted">读取中…</div>
+          </div>
         </div>
 
         <div class="card">

@@ -234,6 +234,38 @@ class MailService:
                 smtp.login(str(cfg.get("mail.address")), str(cfg.get("mail.auth_code")))
                 smtp.send_message(msg)
 
+    def _send_report_sync(self, cfg: Dict[str, Any], to_addr: str, subject: str, body: str) -> None:
+        host = str(cfg.get("mail.smtp_host", "smtp.qq.com") or "smtp.qq.com")
+        port = int(cfg.get("mail.smtp_port", 465) or 465)
+        msg = EmailMessage()
+        msg["From"] = str(cfg.get("mail.address"))
+        msg["To"] = to_addr
+        msg["Subject"] = subject
+        msg.set_content(body)
+        context = ssl.create_default_context()
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, timeout=30, context=context) as smtp:
+                smtp.login(str(cfg.get("mail.address")), str(cfg.get("mail.auth_code")))
+                smtp.send_message(msg)
+        else:
+            with smtplib.SMTP(host, port, timeout=30) as smtp:
+                smtp.starttls(context=context)
+                smtp.login(str(cfg.get("mail.address")), str(cfg.get("mail.auth_code")))
+                smtp.send_message(msg)
+
+    async def send_report(self, to_addr: str, subject: str, body: str) -> Dict[str, Any]:
+        cfg = self.plugin.cfg
+        if not self.configured():
+            return {"ok": False, "error": "还没有填写邮箱地址或授权码"}
+        to_addr = (to_addr or "").strip()
+        if not to_addr:
+            return {"ok": False, "error": "没有汇报邮箱地址"}
+        try:
+            await asyncio.to_thread(self._send_report_sync, cfg, to_addr, subject, body)
+            return {"ok": True, "to": to_addr}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
     # -- main check --------------------------------------------------------
     def mail_reading_disabled(self) -> bool:
         limits = self.plugin.cfg.get("mail.limits", {}) or {}

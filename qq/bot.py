@@ -344,6 +344,12 @@ class QQBot:
             self.stats["dropped"] += 1
             return
 
+        try:
+            await self.plugin.report.observe(chat_type, chat_id, qq, name, gate_text)
+        except Exception as exc:  # noqa: BLE001
+            if self.plugin.logger:
+                self.plugin.logger.warning("neko_qq: report observe failed: %s", exc)
+
         if cfg.get("debug.log_messages", True) and self.plugin.logger:
             self.plugin.logger.info(
                 "neko_qq: [%s %s] %s: %s",

@@ -64,6 +64,14 @@ DEFAULTS: Dict[str, Any] = {
         "at_sender": True,
         "see_images": True,
     },
+    "report": {
+        "enabled": False,
+        "keywords": [],
+        "delay_sec": 300,
+        "channel": "private",
+        "email": "",
+        "max_messages": 120,
+    },
     "proactive": {
         "enabled": False,
         "chance": 30,

@@ -720,6 +720,7 @@
     renderRecent('recent-mail', mailItem, mail.recent);
     renderRecent('mail-recent', mailItem, mail.recent);
     renderMailLimits(mail);
+    renderReportLast(S.report || {});
 
     const hint = $('#models-hint');
     if (hint) hint.textContent = providers.length ? ('共 ' + providers.length + ' 个模型') : '还没有配置模型';
@@ -1231,6 +1232,72 @@
     }
   }
 
+  function renderReportLast(rep) {
+    const el = $('#report-last');
+    if (!el) return;
+    const last = rep && rep.last;
+    if (!last || !last.ts) {
+      el.textContent = '还没有汇报记录。';
+      return;
+    }
+    const when = new Date(last.ts * 1000).toLocaleString();
+    const where = (last.chat_type === 'group' ? '群 ' : '私聊 ') + (last.chat_id || '');
+    const channel = { private: 'QQ 私聊', email: '邮件', both: '私聊 + 邮件' }[last.channel] || last.channel || '';
+    el.textContent = '最近一次：' + when + ' · ' + where + ' · ' + channel + ' · ' + (last.ok ? '已发送' : '发送失败');
+  }
+
+  async function actReportPreview(button) {
+    const chatId = ($('#report-chat') || {}).value || '';
+    const chatType = ($('#report-type') || {}).value || 'group';
+    if (!chatId.trim()) { toast('先填写群号或 QQ 号', 'err'); return; }
+    const out = $('#report-result');
+    if (button) button.disabled = true;
+    try {
+      const result = await runEntry('report_preview', { chat_type: chatType, chat_id: chatId.trim(), limit: 100 }, 120000);
+      if (out) {
+        out.hidden = false;
+        out.textContent = '【' + (result.chat || '') + '】\n\n' + (result.summary || '（没有可整理的内容）') + '\n\n--- 记录 ---\n' + (result.lines || []).join('\n');
+      }
+      toast('预览已生成', 'ok');
+    } catch (err) {
+      toast('预览失败：' + err.message, 'err');
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function actReportNow(button) {
+    const chatId = ($('#report-chat') || {}).value || '';
+    const chatType = ($('#report-type') || {}).value || 'group';
+    if (!chatId.trim()) { toast('先填写群号或 QQ 号', 'err'); return; }
+    if (!window.confirm('立即把 ' + chatId.trim() + ' 最近 24 小时的记录汇总并发给主人？')) return;
+    if (button) button.disabled = true;
+    try {
+      const result = await runEntry('report_now', { chat_type: chatType, chat_id: chatId.trim() }, 240000);
+      const out = $('#report-result');
+      if (out && result.summary) {
+        out.hidden = false;
+        out.textContent = '【' + result.channel + '】\n\n' + result.summary;
+      }
+      toast(result.ok ? '汇报已发送' : '汇报发送失败', result.ok ? 'ok' : 'err');
+      await loadState(true);
+    } catch (err) {
+      toast('汇报失败：' + err.message, 'err');
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  function toggleMemBody() {
+    const body = $('#mem-body');
+    const btn = $('#mem-toggle');
+    if (!body) return;
+    const show = body.hidden;
+    body.hidden = !show;
+    if (btn) btn.textContent = show ? '收起' : '展开';
+    if (show) loadMemoryOverview();
+  }
+
   async function actMailStatus() {
     try {
       const result = await runEntry('mail_status', {}, 60000);
@@ -1398,6 +1465,7 @@
     models: ['模型', '提供方、默认路由与按会话覆盖'],
     persona: ['人设', '角色卡与自定义人设'],
     reply: ['回复', '概率、静默标记与分段'],
+    report: ['汇报', '关键词触发后把群/私聊摘要发给主人'],
     proactive: ['主动回复', '插话条件与每个群的次数上限'],
     chat: ['聊天', '每个私聊/群的收到、回复与最近记录'],
     image: ['生图', '/生图 指令、额度与预设词库'],
@@ -1432,6 +1500,7 @@
     if (name === 'image') loadImageMeta();
     if (name === 'memory') loadMemoryOverview();
     if (name === 'mail') loadMailBindings();
+    if (name === 'report') renderReportLast((S || {}).report || {});
   }
 
   function bind() {
@@ -1498,7 +1567,10 @@
         'favor-save': () => actFavorSave(button),
         'favors-refresh': () => loadState(true),
         'mem-window': actMemWindow,
+        'mem-toggle': toggleMemBody,
         'mem-refresh': loadMemoryOverview,
+        'report-preview': () => actReportPreview(button),
+        'report-now': () => actReportNow(button),
         'mem-edit': () => actMemEdit(button.dataset.id, button.dataset.group),
         'mem-save': () => actMemSave(button.dataset.id),
         'mem-cancel': () => loadMemoryOverview(),
