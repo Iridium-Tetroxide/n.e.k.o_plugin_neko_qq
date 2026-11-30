@@ -83,22 +83,34 @@ class MailService:
         return bool(str(cfg.get("mail.address", "") or "").strip() and str(cfg.get("mail.auth_code", "") or "").strip())
 
     # -- rate limiting -----------------------------------------------------
+    def _reset_ts(self) -> float:
+        try:
+            return float(self.plugin.sqlite.get_kv("quota_reset:mail", 0) or 0)
+        except Exception:  # noqa: BLE001
+            return 0.0
+
     def limit_allowed(self) -> Dict[str, Any]:
         limits = self.plugin.cfg.get("mail.limits", {}) or {}
         detail = {}
         blocked_by = ""
+        now = time.time()
+        reset_at = self._reset_ts()
         for key, seconds in LIMIT_WINDOWS.items():
             try:
                 limit = int(limits.get(key, 0))
             except (TypeError, ValueError):
                 limit = 0
-            used = self.plugin.sqlite.count_mail(seconds)
+            used = self.plugin.sqlite.count_mail_since(max(now - seconds, reset_at))
             detail[key] = {"limit": limit, "used": used}
             if limit == -1:
                 blocked_by = blocked_by or key
             elif limit > 0 and used >= limit:
                 blocked_by = blocked_by or key
         return {"allowed": not blocked_by, "blocked_by": blocked_by, "detail": detail}
+
+    def reset_quota(self) -> Dict[str, Any]:
+        self.plugin.sqlite.set_kv("quota_reset:mail", time.time())
+        return {"ok": True, "limits": self.limit_allowed()}
 
     # -- IMAP --------------------------------------------------------------
     @staticmethod

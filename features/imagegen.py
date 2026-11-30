@@ -81,9 +81,14 @@ class ImageService:
         if not lines:
             return ""
         return (
-            "【参考角色库】只有图中角色的发色、发型、服装、配饰等特征明显吻合时才点名"
-            "（例如「这是 Claude（橙发文学大小姐）」）；只是风格相似、看不清或特征对不上时，"
-            "就正常描述画面，不要硬套、不要猜。\n" + "\n".join(lines)
+            "【参考角色库】判断图中人物时使用这些设定。规则：\n"
+            "1. 用户没有问具体角色时：只有发色、发型、服装、配饰等特征明显吻合才点名"
+            "（例如「这是 Claude（橙发文学大小姐）」）；对不上就只描述画面，"
+            "不要主动说「不像 / 不是某某」，也不要硬套或猜。\n"
+            "2. 用户明确问「这是谁 / 像不像 X / 是不是 X」时：可以按特征回答；"
+            "若不像，再说明差异，且只对比用户问到的角色。\n"
+            "3. 不要因为场景、文字或画风相似就认定角色。\n"
+            + "\n".join(lines)
         )
 
     @staticmethod
@@ -140,10 +145,30 @@ class ImageService:
         if not provider:
             raise ImageError("还没有配置模型提供方")
         if provider.get("type") == "host":
-            raise ImageError("host 提供方不支持生图，请选 OpenAI 兼容的提供方")
+            raise ImageError("host 提供方不支持生图，请在生图页填写接口地址和 API Key")
         if not provider.get("api_key"):
             raise ImageError("这个提供方没有 API Key")
         return provider
+
+    def _target(self) -> Dict[str, Any]:
+        """Resolve the image endpoint: custom base_url/key first, provider otherwise."""
+        base_url = str(self._cfg("base_url", "") or "").strip()
+        api_key = str(self._cfg("api_key", "") or "").strip()
+        model = str(self._cfg("model", "gpt-image-2.5-sunburst") or "gpt-image-2.5-sunburst").strip()
+        if base_url:
+            if not api_key:
+                provider = self._provider()
+                api_key = str(provider.get("api_key") or "")
+            if not api_key:
+                raise ImageError("生图接口填了地址，但还没有 API Key")
+            return {"base_url": base_url, "api_key": api_key, "model": model, "custom": True}
+        provider = self._provider()
+        return {
+            "base_url": str(provider.get("base_url") or ""),
+            "api_key": str(provider.get("api_key") or ""),
+            "model": model,
+            "custom": False,
+        }
 
     @staticmethod
     def _endpoint(base_url: str) -> str:
@@ -157,12 +182,20 @@ class ImageService:
     def _limit(self, key: str) -> int:
         return int(self._cfg(f"quota_{key}", 0) or 0)
 
+    def _reset_ts(self) -> float:
+        try:
+            return float(self.plugin.sqlite.get_kv("quota_reset:image", 0) or 0)
+        except Exception:  # noqa: BLE001
+            return 0.0
+
     def quota(self) -> List[Dict[str, Any]]:
         now = time.time()
+        reset_at = self._reset_ts()
         out: List[Dict[str, Any]] = []
         for key, seconds, label in WINDOWS:
             limit = self._limit(key)
-            used = self.plugin.sqlite.count_image_usage(now - seconds)
+            since = max(now - seconds, reset_at)
+            used = self.plugin.sqlite.count_image_usage(since)
             out.append(
                 {
                     "key": key,
@@ -173,6 +206,10 @@ class ImageService:
                 }
             )
         return out
+
+    def reset_quota(self) -> Dict[str, Any]:
+        self.plugin.sqlite.set_kv("quota_reset:image", time.time())
+        return {"ok": True, "quota": self.quota()}
 
     def _blocked(self) -> Optional[str]:
         for item in self.quota():
@@ -202,18 +239,18 @@ class ImageService:
         prompt, preset = self.resolve_prompt(text)
         if not prompt:
             raise ImageError("要画什么呢？用 /生图 后面跟描述")
-        provider = self._provider()
-        model = str(self._cfg("model", "gpt-image-2.5-sunburst"))
+        target = self._target()
+        model = target["model"]
         size = str(self._cfg("size", "1024x1024"))
         timeout = float(self._cfg("timeout", 180) or 180)
         body = {"model": model, "prompt": prompt, "n": 1, "size": size}
-        url = self._endpoint(provider.get("base_url", ""))
+        url = self._endpoint(target["base_url"])
         session = await self._http()
         try:
             async with session.post(
                 url,
                 json=body,
-                headers={"Authorization": f"Bearer {provider['api_key']}", "Content-Type": "application/json"},
+                headers={"Authorization": f"Bearer {target['api_key']}", "Content-Type": "application/json"},
                 timeout=aiohttp.ClientTimeout(total=timeout),
             ) as resp:
                 raw = await resp.read()
@@ -267,7 +304,11 @@ class ImageService:
         return {
             "enabled": bool(self._cfg("enabled", True)),
             "model": self._cfg("model", ""),
+            "base_url": self._cfg("base_url", ""),
+            "api_key_set": bool(str(self._cfg("api_key", "") or "").strip()),
+            "custom_endpoint": bool(str(self._cfg("base_url", "") or "").strip()),
             "quota": self.quota(),
             "presets": len(self.presets()),
             "recent": self.plugin.sqlite.recent_image_usage(10),
+            "reset_at": self._reset_ts(),
         }

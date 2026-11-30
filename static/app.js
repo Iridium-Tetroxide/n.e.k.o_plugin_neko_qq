@@ -646,6 +646,27 @@
     }
   }
 
+  async function actResetQuota(button, entry, label) {
+    if (!confirm('确定把' + label + '的计数清零吗？只影响限速，不删除记录。')) return;
+    const old = button.textContent;
+    button.disabled = true;
+    button.textContent = '重置中…';
+    try {
+      const data = await runEntry(entry, {}, 30000);
+      if (entry === 'image_reset_quota' && data.quota) {
+        IMAGE_META = Object.assign({}, IMAGE_META, { quota: data.quota });
+        renderImageTab();
+      }
+      await loadState(true);
+      toast(label + '已重置', 'ok');
+    } catch (err) {
+      toast('重置失败：' + err.message, 'err');
+    } finally {
+      button.disabled = false;
+      button.textContent = old;
+    }
+  }
+
   // ---------------------------------------------------------------- status
   function text(id, value) {
     const node = document.getElementById(id);
@@ -1491,6 +1512,8 @@
         'mail-status': actMailStatus,
         'mail-check': actMailCheck,
         'mail-bindings': loadMailBindings,
+        'image-reset-quota': () => actResetQuota(button, 'image_reset_quota', '生图额度'),
+        'mail-reset-quota': () => actResetQuota(button, 'mail_reset_quota', '邮箱限速'),
       };
       const fn = handlers[act];
       if (fn) fn();

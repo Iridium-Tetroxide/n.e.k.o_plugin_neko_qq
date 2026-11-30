@@ -877,6 +877,13 @@ class NekoQQPlugin(NekoPluginBase):
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"解绑失败: {exc}"))
 
+    @plugin_entry(id="mail_reset_quota", name="重置邮箱额度", description="把邮箱读取的限速计数清零。", timeout=30.0)
+    async def mail_reset_quota(self, **_):
+        try:
+            return Ok(self.mail.reset_quota())
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"重置失败: {exc}"))
+
     @plugin_entry(
         id="debug_mail_compose",
         name="测试邮件回复",
@@ -1042,6 +1049,13 @@ class NekoQQPlugin(NekoPluginBase):
             return Err(SdkError(str(exc)))
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"试画失败: {exc}"))
+
+    @plugin_entry(id="image_reset_quota", name="重置生图额度", description="把四个时间窗的生图计数清零（不删除图片）。", timeout=30.0)
+    async def image_reset_quota(self, **_):
+        try:
+            return Ok(self.image.reset_quota())
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"重置失败: {exc}"))
 
     # -- memory ------------------------------------------------------------
     @plugin_entry(

@@ -104,6 +104,8 @@ DEFAULTS: Dict[str, Any] = {
     "image": {
         "enabled": True,
         "provider_id": "",
+        "base_url": "",
+        "api_key": "",
         "model": "gpt-image-2.5-sunburst",
         "size": "1024x1024",
         "timeout": 180,
@@ -187,6 +189,7 @@ SECRET_PATHS = (
     "bili.bili_jct",
     "mail.auth_code",
     "snowluma.webui_password",
+    "image.api_key",
 )
 
 # Values a browser is never allowed to write back verbatim.

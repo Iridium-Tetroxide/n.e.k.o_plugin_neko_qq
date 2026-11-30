@@ -420,6 +420,11 @@ class Store:
             row = conn.execute("SELECT COUNT(*) AS n FROM mail_log WHERE ts>=?", (since,)).fetchone()
         return int(row["n"]) if row else 0
 
+    def count_mail_since(self, ts: float) -> int:
+        with self._conn() as conn:
+            row = conn.execute("SELECT COUNT(*) AS n FROM mail_log WHERE ts>=?", (float(ts),)).fetchone()
+        return int(row["n"]) if row else 0
+
     def recent_mail(self, limit: int = 20) -> List[Dict[str, Any]]:
         with self._conn() as conn:
             rows = conn.execute("SELECT * FROM mail_log ORDER BY ts DESC LIMIT ?", (max(1, int(limit)),)).fetchall()

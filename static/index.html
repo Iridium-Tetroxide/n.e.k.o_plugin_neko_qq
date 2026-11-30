@@ -325,6 +325,8 @@
           <div class="grid">
             <label class="switch"><input type="checkbox" data-path="image.enabled"><span class="track"></span><b>启用生图</b></label>
             <label class="field"><span>图像提供方（留空跟随全局）</span><select id="image-provider" data-path="image.provider_id"></select></label>
+            <label class="field"><span>接口地址（留空用提供方）</span><input type="text" data-path="image.base_url" placeholder="https://example.com/v1"></label>
+            <label class="field"><span>API Key（留空沿用提供方）</span><input type="password" data-path="image.api_key" data-secret="1" placeholder="已保存（留空不修改）"></label>
             <label class="field"><span>模型</span><input type="text" data-path="image.model" placeholder="gpt-image-2.5-sunburst"></label>
             <label class="field"><span>尺寸</span><input type="text" data-path="image.size" placeholder="1024x1024"></label>
             <label class="field"><span>10 分钟额度</span><input type="number" data-path="image.quota_ten_minutes"></label>
@@ -335,6 +337,7 @@
           <div class="row" style="margin-top:10px">
             <input id="image-test-prompt" type="text" placeholder="试画描述，例如 白龙娘在雨里散步" style="flex:1;min-width:240px">
             <button class="btn" data-act="image-test">试画一张（消耗额度）</button>
+            <button class="btn" data-act="image-reset-quota">重置额度</button>
             <span class="muted" id="image-quota"></span>
           </div>
           <pre class="log" id="image-result" style="display:none"></pre>
@@ -560,6 +563,10 @@
             <label class="field"><span>每天最多</span><input type="number" data-path="mail.limits.1d"></label>
           </div>
           <div class="notice info" style="margin-top:12px" id="mail-limit-note">限速状态会在刷新后显示。</div>
+          <div class="row" style="margin-top:10px">
+            <button class="btn" data-act="mail-reset-quota">重置邮箱额度</button>
+            <span class="muted">只清零限速计数，不删除收件记录。</span>
+          </div>
         </div>
 
         <div class="card">
