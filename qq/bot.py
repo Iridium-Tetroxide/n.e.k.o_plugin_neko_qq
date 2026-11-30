@@ -345,7 +345,7 @@ class QQBot:
             return
 
         try:
-            await self.plugin.report.observe(chat_type, chat_id, qq, name, gate_text)
+            await self.plugin.report.observe(chat_type, chat_id, qq, name, gate_text, message_id=message_id)
         except Exception as exc:  # noqa: BLE001
             if self.plugin.logger:
                 self.plugin.logger.warning("neko_qq: report observe failed: %s", exc)

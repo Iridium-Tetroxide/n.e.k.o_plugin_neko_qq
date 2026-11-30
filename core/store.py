@@ -209,6 +209,42 @@ class Store:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def messages_between(
+        self, chat_type: str, chat_id: Any, start_ts: float, end_ts: float, limit: int = 200
+    ) -> List[Dict[str, Any]]:
+        """Return messages in ``[start_ts, end_ts]``, oldest first.
+
+        If the range holds more rows than ``limit``, the newest ``limit`` rows
+        are kept (the mention that closed the window matters most).
+        """
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM ("
+                " SELECT * FROM messages WHERE chat_type=? AND chat_id=? AND ts>=? AND ts<=?"
+                " ORDER BY ts DESC, id DESC LIMIT ?"
+                ") ORDER BY ts ASC, id ASC",
+                (
+                    chat_type,
+                    str(chat_id),
+                    float(start_ts),
+                    float(end_ts),
+                    max(1, int(limit)),
+                ),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def message_ts(self, message_id: Any) -> float:
+        """Timestamp of a stored message id, or 0 when it is not in the log."""
+        if message_id in (None, ""):
+            return 0.0
+        try:
+            key = int(message_id)
+        except (TypeError, ValueError):
+            return 0.0
+        with self._conn() as conn:
+            row = conn.execute("SELECT ts FROM messages WHERE message_id=? ORDER BY id DESC LIMIT 1", (key,)).fetchone()
+        return float(row["ts"]) if row else 0.0
+
     def user_messages(self, qq: Any, limit: int = 10) -> List[Dict[str, Any]]:
         with self._conn() as conn:
             rows = conn.execute(
@@ -311,6 +347,32 @@ class Store:
                 (max(1, int(limit)),),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def memories_asc(self, scope: str, scope_id: Any, limit: int = 200) -> List[Dict[str, Any]]:
+        """Oldest-first slice of one scope, used by the compressor."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM memories WHERE scope=? AND scope_id=? ORDER BY ts ASC, id ASC LIMIT ?",
+                (scope, str(scope_id), max(1, int(limit))),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def replace_memories(
+        self, scope: str, scope_id: Any, memory_ids: List[int], text: str, kind: str = "archive"
+    ) -> int:
+        """Delete ``memory_ids`` and insert ``text`` as one memory in the same scope."""
+        ids = [int(mid) for mid in memory_ids if mid]
+        text = (text or "").strip()
+        if not text or not ids:
+            return 0
+        with self._conn() as conn:
+            placeholders = ",".join("?" for _ in ids)
+            conn.execute(f"DELETE FROM memories WHERE id IN ({placeholders})", ids)
+            cur = conn.execute(
+                "INSERT INTO memories(scope, scope_id, text, kind, ts) VALUES (?,?,?,?,?)",
+                (scope, str(scope_id), text, kind, time.time()),
+            )
+            return int(cur.lastrowid or 0)
 
     def update_memory(self, memory_id: int, text: str) -> bool:
         text = (text or "").strip()

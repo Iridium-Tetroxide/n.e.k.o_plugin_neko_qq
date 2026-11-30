@@ -6,7 +6,7 @@ import re
 import time
 from typing import Any, Dict, List, Optional
 
-from ..core.util import message_preview, sender_label
+from ..core.util import fmt_ts, message_preview, sender_label
 
 SUMMARY_PROMPT = (
     "你在维护一个 QQ 聊天记忆库。请把下面这段聊天压缩成要点，供以后聊天时回忆。\n"
@@ -15,6 +15,16 @@ SUMMARY_PROMPT = (
     "2. 不要逐条复述，不要记录寒暄。\n"
     "3. group 不超过 160 字；people 里每个人不超过 60 字。\n"
     "4. 只输出 JSON，格式：{\"group\": \"...\", \"people\": {\"QQ号\": \"关于这个人的要点\"}}\n"
+)
+
+COMPRESS_PROMPT = (
+    "你在整理 QQ 聊天记忆库里的旧记忆。把下面多条旧记忆合并成一条更短、但不丢信息的归档记忆。\n"
+    "要求：\n"
+    "1. 保留：人物称呼与关系、喜好和厌恶、约定与计划、重要事件、近况、没做完的事、说话习惯。\n"
+    "2. 丢掉：寒暄、重复、一次性的情绪、没有后续的闲聊。\n"
+    "3. 用中文陈述句，按人物或主题归类，最多 6 条要点，每条尽量短。\n"
+    "4. 不要分点符号以外的格式，不要 JSON、XML、代码块，不要提自己是 AI。\n"
+    "5. 总长度不超过 {limit} 字。\n"
 )
 
 
@@ -136,6 +146,160 @@ class MemoryService:
 
     def update_note(self, memory_id: int, text: str) -> bool:
         return bool(self.plugin.sqlite.update_memory(int(memory_id), text))
+
+    # -- automatic compression -------------------------------------------
+    def _compress_opts(self, scope: str) -> Dict[str, Any]:
+        cfg = self.plugin.cfg
+        enabled = bool(cfg.get("memory_compress.enabled", True))
+        if scope == "group":
+            enabled = enabled and bool(cfg.get("memory_compress.group_enabled", True))
+            threshold = int(cfg.get("memory_compress.group_threshold", 24) or 24)
+            keep = int(cfg.get("memory_compress.group_keep", 6) or 6)
+        else:
+            enabled = enabled and bool(cfg.get("memory_compress.person_enabled", True))
+            threshold = int(cfg.get("memory_compress.person_threshold", 12) or 12)
+            keep = int(cfg.get("memory_compress.person_keep", 4) or 4)
+        return {
+            "enabled": enabled,
+            "threshold": max(3, threshold),
+            "keep": max(0, keep),
+            "max_chars": max(80, min(800, int(cfg.get("memory_compress.max_chars", 240) or 240))),
+            "interval_hours": max(1, min(168, int(cfg.get("memory_compress.interval_hours", 12) or 12))),
+        }
+
+    def _compress_too_soon(self, scope: str, scope_id: Any, opts: Dict[str, Any]) -> bool:
+        last = float(self.plugin.sqlite.get_kv(f"memory:compress:ts:{scope}:{scope_id}", 0) or 0)
+        return bool(last and time.time() - last < opts["interval_hours"] * 3600)
+
+    async def _compress_text(self, lines: List[str], max_chars: int) -> str:
+        body = "\n".join(lines)[-6000:]
+        prompt = COMPRESS_PROMPT.format(limit=max_chars)
+        answer = await self.plugin.llm.ask(
+            prompt,
+            body,
+            max_tokens=500,
+            temperature=0.2,
+            purpose="compress",
+        )
+        return (answer or "").strip()
+
+    async def compress_scope(
+        self, scope: str, scope_id: Any, force: bool = False
+    ) -> Dict[str, Any]:
+        """Merge old notes of one scope into a single archive note."""
+        opts = self._compress_opts(scope)
+        scope_id = str(scope_id)
+        if not opts["enabled"] and not force:
+            return {"ok": False, "skipped": "disabled", "scope": scope, "scope_id": scope_id}
+        if not force and self._compress_too_soon(scope, scope_id, opts):
+            return {"ok": False, "skipped": "cooldown", "scope": scope, "scope_id": scope_id}
+        notes = self.plugin.sqlite.memories_asc(scope, scope_id, limit=400)
+        before = len(notes)
+        if before <= opts["threshold"] and not force:
+            return {"ok": False, "skipped": "below-threshold", "scope": scope, "scope_id": scope_id, "before": before}
+        keep = min(opts["keep"], max(0, before - 2))
+        old = notes[: max(0, before - keep)]
+        if len(old) < 2:
+            return {"ok": False, "skipped": "too-few", "scope": scope, "scope_id": scope_id, "before": before}
+        try:
+            lines = []
+            for row in old:
+                text = (row.get("text") or "").strip().replace("\n", " ")
+                if text:
+                    lines.append(f"- [{fmt_ts(row.get('ts'))}] {text[:300]}")
+            if not lines:
+                return {"ok": False, "skipped": "empty", "scope": scope, "scope_id": scope_id}
+            chunks: List[List[str]] = []
+            current: List[str] = []
+            size = 0
+            for line in lines:
+                if current and size + len(line) > 3800:
+                    chunks.append(current)
+                    current, size = [], 0
+                current.append(line)
+                size += len(line)
+            if current:
+                chunks.append(current)
+            parts = []
+            for chunk in chunks:
+                part = await self._compress_text(chunk, opts["max_chars"])
+                if part:
+                    parts.append(part)
+            if not parts:
+                return {"ok": False, "error": "模型没有返回内容", "scope": scope, "scope_id": scope_id}
+            merged = parts[0] if len(parts) == 1 else await self._compress_text(parts, opts["max_chars"])
+            merged = (merged or "").strip()[: opts["max_chars"]]
+            if not merged:
+                return {"ok": False, "error": "整理结果为空", "scope": scope, "scope_id": scope_id}
+            self.plugin.sqlite.replace_memories(scope, scope_id, [int(r["id"]) for r in old], merged)
+            now = time.time()
+            self.plugin.sqlite.set_kv(f"memory:compress:ts:{scope}:{scope_id}", now)
+            result = {
+                "ok": True,
+                "scope": scope,
+                "scope_id": scope_id,
+                "before": before,
+                "after": before - len(old) + 1,
+                "merged": len(old),
+                "text": merged,
+            }
+            self.plugin.sqlite.set_kv("memory:compress:last", {**result, "ts": now})
+            if self.plugin.logger:
+                self.plugin.logger.info(
+                    "neko_qq: memory compressed %s:%s %s -> %s notes",
+                    scope,
+                    scope_id,
+                    before,
+                    result["after"],
+                )
+            return result
+        except Exception as exc:  # noqa: BLE001
+            if self.plugin.logger:
+                self.plugin.logger.warning("neko_qq: memory compress failed %s:%s: %s", scope, scope_id, exc)
+            return {"ok": False, "error": str(exc), "scope": scope, "scope_id": scope_id}
+
+    async def compress_all(self, mode: str = "all", force: bool = False) -> Dict[str, Any]:
+        """Compress every scope that is over its threshold (bounded per run)."""
+        cfg = self.plugin.cfg
+        mode = mode if mode in ("group", "personal", "all") else "all"
+        batch = max(1, min(100, int(cfg.get("memory_compress.batch_scopes", 20) or 20)))
+        scopes: List[tuple] = []
+        if (mode in ("group", "all") and self._compress_opts("group")["enabled"]) or (force and mode in ("group", "all")):
+            scopes += [("group", row["scope_id"], int(row.get("count") or 0)) for row in self.plugin.sqlite.all_memory_scopes("group")]
+        if (mode in ("personal", "all") and self._compress_opts("personal")["enabled"]) or (
+            force and mode in ("personal", "all")
+        ):
+            scopes += [
+                ("personal", row["scope_id"], int(row.get("count") or 0))
+                for row in self.plugin.sqlite.all_memory_scopes("personal")
+            ]
+        scopes.sort(key=lambda item: item[2], reverse=True)
+        results = []
+        for scope, scope_id, _count in scopes[:batch]:
+            results.append(await self.compress_scope(scope, scope_id, force=force))
+        merged = sum(1 for item in results if item.get("ok"))
+        saved = sum(max(0, int(item.get("before", 0)) - int(item.get("after", 0))) for item in results)
+        summary = {
+            "ok": True,
+            "mode": mode,
+            "scopes": len(results),
+            "merged_scopes": merged,
+            "saved_notes": saved,
+            "results": results,
+        }
+        self.plugin.sqlite.set_kv("memory:compress:run", {**summary, "ts": time.time(), "results": results[:10]})
+        return summary
+
+    def compress_status(self) -> Dict[str, Any]:
+        last = self.plugin.sqlite.get_kv("memory:compress:last", {}) or {}
+        run = self.plugin.sqlite.get_kv("memory:compress:run", {}) or {}
+        return {
+            "enabled": bool(self.plugin.cfg.get("memory_compress.enabled", True)),
+            "group": self._compress_opts("group"),
+            "personal": self._compress_opts("personal"),
+            "last": last,
+            "run": run,
+        }
 
     def overview(self, limit: int = 1000) -> Dict[str, Any]:
         """All memories, grouped by the conversation they belong to."""

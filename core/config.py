@@ -94,6 +94,18 @@ DEFAULTS: Dict[str, Any] = {
         "enabled": True,
         "recall_count": 6,
     },
+    "memory_compress": {
+        "enabled": False,
+        "group_enabled": True,
+        "person_enabled": True,
+        "group_threshold": 50,
+        "person_threshold": 30,
+        "group_keep": 15,
+        "person_keep": 10,
+        "interval_hours": 12,
+        "max_chars": 360,
+        "batch_scopes": 20,
+    },
     "mood": {
         "enabled": True,
         "base": 60,

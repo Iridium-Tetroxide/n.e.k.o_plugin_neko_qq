@@ -36,6 +36,41 @@
     }, kind === 'err' ? 6000 : 3200);
   }
 
+  function askConfirm(message) {
+    return new Promise((resolve) => {
+      const modal = $('#neko-modal');
+      const text = $('#neko-modal-text');
+      const ok = $('#neko-modal-ok');
+      const cancel = $('#neko-modal-cancel');
+      if (!modal || !text || !ok || !cancel) {
+        resolve(typeof window.confirm === 'function' ? window.confirm(message) : false);
+        return;
+      }
+      text.textContent = message;
+      modal.hidden = false;
+      ok.focus();
+      let settled = false;
+      const close = (value) => {
+        if (settled) return;
+        settled = true;
+        document.removeEventListener('keydown', onKey);
+        ok.onclick = null;
+        cancel.onclick = null;
+        modal.onclick = null;
+        modal.hidden = true;
+        resolve(value);
+      };
+      const onKey = (event) => {
+        if (event.key === 'Escape') close(false);
+        if (event.key === 'Enter') close(true);
+      };
+      ok.onclick = () => close(true);
+      cancel.onclick = () => close(false);
+      modal.onclick = (event) => { if (event.target === modal) close(false); };
+      document.addEventListener('keydown', onKey);
+    });
+  }
+
   function setSaveStatus(text) {
     const node = $('#save-status');
     if (node) node.textContent = text;
@@ -659,7 +694,7 @@
   }
 
   async function actResetQuota(button, entry, label) {
-    if (!confirm('确定把' + label + '的计数清零吗？只影响限速，不删除记录。')) return;
+    if (!(await askConfirm('确定把' + label + '的计数清零吗？只影响限速，不删除记录。'))) return;
     const old = button.textContent;
     button.disabled = true;
     button.textContent = '重置中…';
@@ -733,6 +768,7 @@
     renderRecent('mail-recent', mailItem, mail.recent);
     renderMailLimits(mail);
     renderReportLast(S.report || {});
+    if (S.memory_compress) renderCompressStatus(S.memory_compress);
 
     const hint = $('#models-hint');
     if (hint) hint.textContent = providers.length ? ('共 ' + providers.length + ' 个模型') : '还没有配置模型';
@@ -873,7 +909,7 @@
   }
 
   async function resetConfig() {
-    if (!window.confirm('确定恢复全部默认设置吗？模型列表、Cookie、授权码都会被清空（聊天记录与记忆保留）。')) return;
+    if (!(await askConfirm('确定恢复全部默认设置吗？模型列表、Cookie、授权码都会被清空（聊天记录与记忆保留）。'))) return;
     if (busy) return;
     busy = true;
     setSaveStatus('恢复中…');
@@ -1083,6 +1119,61 @@
     }
   }
 
+  async function loadCompressStatus() {
+    const el = $('#mem-compress-status');
+    try {
+      const data = await runEntry('memory_compress_status', {}, 30000);
+      renderCompressStatus(data);
+    } catch (err) {
+      if (el) el.textContent = '状态读取失败';
+    }
+  }
+
+  function renderCompressStatus(data) {
+    const el = $('#mem-compress-status');
+    if (!el) return;
+    const last = (data && data.last) || {};
+    const run = (data && data.run) || {};
+    if (last && last.ts) {
+      const scope = last.scope === 'group' ? '群' : '个人';
+      el.textContent = '上次整理：' + scope + ' ' + (last.scope_id || '') + ' 合并 ' + (last.merged || 0) + ' 条 → 1 条';
+    } else if (run && run.ts) {
+      el.textContent = '上次自动整理：' + (run.merged_scopes || 0) + ' 个会话，省下 ' + (run.saved_notes || 0) + ' 条';
+    } else {
+      el.textContent = '还没有整理记录';
+    }
+  }
+
+  async function actMemCompress(mode, button) {
+    const label = { all: '整理全部记忆', group: '只整理群记忆', personal: '只整理个人记忆' }[mode] || '整理';
+    if (!(await askConfirm('现在' + label + '？会调用模型把较旧的记忆合并成归档笔记，条数会减少但保留要点。'))) return;
+    const out = $('#mem-compress-result');
+    if (out) { out.style.display = 'block'; out.textContent = '整理中…（会多次调用模型，可能需要一会儿）'; }
+    setBusy(button, true, '整理中…');
+    try {
+      const data = await runEntry('memory_compress', { scope: mode, force: true }, 300000);
+      let text;
+      if (data.saved_notes !== undefined) {
+        text = '整理完成：检查 ' + data.scopes + ' 个会话，合并 ' + data.merged_scopes + ' 个，节省 ' + data.saved_notes + ' 条。';
+        (data.results || []).forEach((row) => {
+          if (row && row.ok) text += '\n- ' + (row.scope === 'group' ? '群' : '个人') + ' ' + row.scope_id + '：' + row.before + ' → ' + row.after + ' 条';
+          else if (row && row.skipped) text += '\n- ' + row.scope + ' ' + row.scope_id + '：跳过（' + row.skipped + '）';
+        });
+      } else {
+        text = '整理完成：' + (data.scope === 'group' ? '群' : '个人') + ' ' + data.scope_id + ' ' + data.before + ' → ' + data.after + ' 条。';
+      }
+      if (out) out.textContent = text;
+      toast('记忆整理完成', 'ok');
+      MEMORY_GROUPS = [];
+      await Promise.all([loadMemoryOverview(), loadCompressStatus()]);
+    } catch (err) {
+      if (out) out.textContent = '整理失败：' + err.message;
+      toast('整理失败：' + err.message, 'err');
+    } finally {
+      setBusy(button, false);
+    }
+  }
+
   async function actQzoneStatus() {
     const out = $('#qzone-result');
     out.style.display = 'block';
@@ -1234,7 +1325,7 @@
 
   async function actMailUnbind(email) {
     if (!email) return;
-    if (!window.confirm('确定解绑 ' + email + '？解绑后该邮箱的来信不会再记入对应 QQ 的个人记忆。')) return;
+    if (!(await askConfirm('确定解绑 ' + email + '？解绑后该邮箱的来信不会再记入对应 QQ 的个人记忆。'))) return;
     try {
       await runEntry('mail_unbind', { email }, 30000);
       toast('已解绑', 'ok');
@@ -1284,7 +1375,7 @@
     const chatId = (($('#report-chat') || {}).value || '').trim();
     const chatType = ($('#report-type') || {}).value || 'group';
     const label = chatId || '最近一个会话';
-    if (!window.confirm('立即把「' + label + '」最近 24 小时的记录汇总并发给主人？')) return;
+    if (!(await askConfirm('立即把「' + label + '」最近 24 小时的记录汇总并发给主人？'))) return;
     const out = $('#report-result');
     const oldText = button ? button.textContent : '';
     if (button) { button.disabled = true; button.textContent = '汇总中…'; }
@@ -1412,8 +1503,8 @@
     });
   }
 
-  function actSlStop() {
-    if (!confirm('停止由本插件启动的 SnowLuma？QQ 会暂时掉线。')) return;
+  async function actSlStop() {
+    if (!(await askConfirm('停止由本插件启动的 SnowLuma？QQ 会暂时掉线。'))) return;
     slDo('sl-stop', 'snowluma_stop', {}, 60000, (result) => result.message || '已停止');
   }
 
@@ -1449,8 +1540,8 @@
     }
   }
 
-  function actSlReset() {
-    if (!confirm('会删除 SnowLuma 的 config/webui.json 并重启，只对插件自己启动的实例有效。继续？')) return;
+  async function actSlReset() {
+    if (!(await askConfirm('会删除 SnowLuma 的 config/webui.json 并重启，只对插件自己启动的实例有效。继续？'))) return;
     slDo('sl-reset', 'snowluma_reset_password', {}, 200000, (result) => result.message || '已重置');
   }
 
@@ -1525,7 +1616,7 @@
       stopChatTimers();
     }
     if (name === 'image') loadImageMeta();
-    if (name === 'memory') loadMemoryOverview();
+    if (name === 'memory') { loadCompressStatus(); loadMemoryOverview(); }
     if (name === 'mail') loadMailBindings();
     if (name === 'report') renderReportLast((S || {}).report || {});
   }
@@ -1603,6 +1694,10 @@
         'mem-save': () => actMemSave(button.dataset.id),
         'mem-cancel': () => loadMemoryOverview(),
         'mem-add': actMemAdd,
+        'mem-compress': () => actMemCompress('all', button),
+        'mem-compress-group': () => actMemCompress('group', button),
+        'mem-compress-personal': () => actMemCompress('personal', button),
+        'mem-compress-status': async () => { try { renderCompressStatus(await runEntry('memory_compress_status', {}, 30000)); } catch (err) { toast('读取失败：' + err.message, 'err'); } },
         'qzone-status': actQzoneStatus,
         'qzone-feeds': actQzoneFeeds,
         'qzone-generate': actQzoneGenerate,

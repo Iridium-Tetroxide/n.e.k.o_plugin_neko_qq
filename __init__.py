@@ -73,6 +73,7 @@ class NekoQQPlugin(NekoPluginBase):
         self._background_started = False
         self._snowluma_task: Optional[asyncio.Task] = None
         self._supervisor_task: Optional[asyncio.Task] = None
+        self._compress_task: Optional[asyncio.Task] = None
 
     # -- paths -------------------------------------------------------------
     def _resolve_data_dir(self) -> Path:
@@ -138,7 +139,7 @@ class NekoQQPlugin(NekoPluginBase):
 
     @lifecycle(id="shutdown")
     async def shutdown(self, **_):
-        for task in (self._supervisor_task, self._snowluma_task):
+        for task in (self._supervisor_task, self._snowluma_task, self._compress_task):
             if task and not task.done():
                 task.cancel()
         await self._stop_services()
@@ -181,6 +182,35 @@ class NekoQQPlugin(NekoPluginBase):
         if self.cfg.get("snowluma.enabled", True) and self.cfg.get("snowluma.auto_start", False):
             if not self._snowluma_task or self._snowluma_task.done():
                 self._snowluma_task = asyncio.create_task(self._auto_snowluma())
+        if self.cfg.get("memory_compress.enabled", True):
+            if not self._compress_task or self._compress_task.done():
+                self._compress_task = asyncio.create_task(self._compress_loop())
+
+    async def _compress_loop(self) -> None:
+        """Background memory compaction; runs on the long-lived command loop."""
+        try:
+            await asyncio.sleep(60)
+            while True:
+                if not self.cfg.get("memory_compress.enabled", True):
+                    await asyncio.sleep(1800)
+                    continue
+                try:
+                    result = await self.memory.compress_all("all")
+                    if result.get("merged_scopes") and self.logger:
+                        self.logger.info(
+                            "neko_qq: memory auto-compress merged %s scopes, saved %s notes",
+                            result.get("merged_scopes"),
+                            result.get("saved_notes"),
+                        )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    if self.logger:
+                        self.logger.warning("neko_qq: memory auto-compress failed: %s", exc)
+                hours = max(1, min(168, int(self.cfg.get("memory_compress.interval_hours", 12) or 12)))
+                await asyncio.sleep(hours * 3600)
+        except asyncio.CancelledError:
+            raise
 
     async def _on_command_loop_start(self) -> None:
         """Host invokes this on its long-lived command loop (not the transient startup loop).
@@ -245,6 +275,7 @@ class NekoQQPlugin(NekoPluginBase):
             "mood": {"value": self.mood.get(), "label": self.mood.label(), "chatty": self.mood.chatty()},
             "favors": self.favor.list(80),
             "memory": self.memory.stats(),
+            "memory_compress": self.memory.compress_status(),
             "qzone": {
                 "enabled": bool(self.cfg.get("qzone.enabled", False)),
                 "posted_today": self.sqlite.count_qzone_today(),
@@ -982,6 +1013,7 @@ class NekoQQPlugin(NekoPluginBase):
                     return Err(SdkError("还没有任何聊天记录，先让 bot 收到一条消息再试"))
                 chat_type = latest.get("chat_type") or chat_type
                 chat_id = str(latest.get("chat_id") or "")
+            self.report.cancel_pending(chat_type, chat_id)
             outcome = await self.report.force(chat_type, chat_id)
             if not outcome.get("ok"):
                 detail = outcome.get("error") or "发送失败，请检查汇报渠道配置"
@@ -1295,6 +1327,45 @@ class NekoQQPlugin(NekoPluginBase):
             return Ok({"ok": True})
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"保存失败: {exc}"))
+
+    @plugin_entry(
+        id="memory_compress",
+        name="整理记忆",
+        description="把旧记忆合并压缩成归档笔记；scope=all 时分别整理群记忆和个人记忆。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "scope": {"type": "string", "enum": ["all", "group", "personal"]},
+                "scope_id": {"type": "string"},
+                "force": {"type": "boolean"},
+            },
+        },
+        timeout=300.0,
+    )
+    async def memory_compress(self, scope: str = "all", scope_id: str = "", force: bool = True, **_):
+        try:
+            scope = str(scope or "all")
+            if scope in ("group", "personal") and str(scope_id or "").strip():
+                result = await self.memory.compress_scope(scope, str(scope_id).strip(), force=bool(force))
+            else:
+                result = await self.memory.compress_all(scope if scope in ("group", "personal") else "all", force=bool(force))
+            if not result.get("ok"):
+                return Err(SdkError(result.get("error") or result.get("skipped") or "没有可以整理的记忆"))
+            return Ok(result)
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"整理失败: {exc}"))
+
+    @plugin_entry(
+        id="memory_compress_status",
+        name="整理状态",
+        description="查看自动整理记忆的开关、阈值、上次整理结果。",
+        timeout=30.0,
+    )
+    async def memory_compress_status(self, **_):
+        try:
+            return Ok(self.memory.compress_status())
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取失败: {exc}"))
 
     @plugin_entry(
         id="memory_clear",

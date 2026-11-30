@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>N.E.K.O. QQ 助手 · 设置</title>
-<link rel="stylesheet" href="./style.css?v=9">
+<link rel="stylesheet" href="./style.css?v=10">
 </head>
 <body>
 <div id="app">
@@ -299,7 +299,7 @@
 
         <div class="card">
           <h3>预览与测试</h3>
-          <p class="hint">选一个会话，把最近 24 小时的记录整理成汇报草稿。预览不会发送，也不会消耗邮件额度；「立即汇报一次」留空会话号时会用最近有消息的会话。</p>
+          <p class="hint">「立即汇报一次」点击后马上开始汇总，不等待「等待时间」，也不受开关状态限制；留空会话号时用最近有消息的会话。等待时间只作用于关键词自动触发。</p>
           <div class="grid two">
             <label class="field"><span>会话类型</span>
               <select id="report-type"><option value="group">群聊</option><option value="private">私聊</option></select>
@@ -434,6 +434,32 @@
             </div>
             <div id="mem-groups" class="muted">读取中…</div>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="row between" style="margin-bottom:6px">
+            <h3 style="margin:0">自动整理记忆</h3>
+            <span class="muted" id="mem-compress-status">—</span>
+          </div>
+          <p class="hint">记忆太多时，插件会把较旧的几条合并成一条归档笔记；群记忆和个人记忆分开判断，最近几条保持原样。</p>
+          <div class="grid">
+            <label class="switch"><input type="checkbox" data-path="memory_compress.enabled"><span class="track"></span><b>启用自动整理</b></label>
+            <label class="switch"><input type="checkbox" data-path="memory_compress.group_enabled"><span class="track"></span><b>整理群记忆</b></label>
+            <label class="switch"><input type="checkbox" data-path="memory_compress.person_enabled"><span class="track"></span><b>整理个人记忆</b></label>
+            <label class="field"><span>群记忆超过多少条开始整理</span><input type="number" min="3" data-path="memory_compress.group_threshold"></label>
+            <label class="field"><span>个人记忆超过多少条开始整理</span><input type="number" min="3" data-path="memory_compress.person_threshold"></label>
+            <label class="field"><span>群记忆保留最近几条</span><input type="number" min="0" data-path="memory_compress.group_keep"></label>
+            <label class="field"><span>个人记忆保留最近几条</span><input type="number" min="0" data-path="memory_compress.person_keep"></label>
+            <label class="field"><span>检查间隔（小时）</span><input type="number" min="1" data-path="memory_compress.interval_hours"></label>
+            <label class="field"><span>归档笔记最多多少字</span><input type="number" min="80" data-path="memory_compress.max_chars"></label>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <button class="btn" data-act="mem-compress">整理全部</button>
+            <button class="btn small" data-act="mem-compress-group">只整理群</button>
+            <button class="btn small" data-act="mem-compress-personal">只整理个人</button>
+            <button class="btn small" data-act="mem-compress-status">查看状态</button>
+          </div>
+          <pre class="log" id="mem-compress-result" style="display:none"></pre>
         </div>
 
         <div class="card">
@@ -707,6 +733,15 @@
   </main>
 </div>
 <div id="toasts"></div>
-<script src="./app.js?v=9"></script>
+<div id="neko-modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="neko-modal-text">
+    <p id="neko-modal-text"></p>
+    <div class="modal-actions">
+      <button class="btn" type="button" id="neko-modal-cancel">取消</button>
+      <button class="btn primary" type="button" id="neko-modal-ok">确定</button>
+    </div>
+  </div>
+</div>
+<script src="./app.js?v=10"></script>
 </body>
 </html>

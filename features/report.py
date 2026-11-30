@@ -3,8 +3,10 @@
 The bot watches chats it is allowed in.  When a message hits one of the
 configured keywords it waits ``report.delay_sec`` seconds; another hit in the
 same chat restarts the wait and keeps the original start time, so everything
-between the first and last hit is summarised together and sent to the owner by
-QQ private message, e-mail, both, or a channel chosen by the model.
+from the first hit through the last hit (inclusive) is summarised together and
+sent to the owner by QQ private message, e-mail, both, or a channel chosen by
+the model.  Messages arriving after the last hit while the timer is running are
+not part of that window.
 """
 from __future__ import annotations
 
@@ -88,7 +90,15 @@ class ReportService:
         }
 
     # -- triggers ----------------------------------------------------------
-    async def observe(self, chat_type: str, chat_id: Any, qq: str, name: str, text: str) -> None:
+    async def observe(
+        self,
+        chat_type: str,
+        chat_id: Any,
+        qq: str,
+        name: str,
+        text: str,
+        message_id: Any = None,
+    ) -> None:
         if self._closed or not self.plugin.cfg.get("report.enabled", False):
             return
         hit = self._keyword_hit(text)
@@ -99,6 +109,7 @@ class ReportService:
         session = self._pending.get(key)
         if session:
             session["last_ts"] = now
+            session["last_id"] = message_id
             session["hits"] += 1
             old = session.get("task")
             if old and not old.done():
@@ -109,6 +120,8 @@ class ReportService:
                 "chat_id": str(chat_id),
                 "first_ts": now,
                 "last_ts": now,
+                "first_id": message_id,
+                "last_id": message_id,
                 "hits": 1,
                 "keyword": hit,
             }
@@ -138,8 +151,18 @@ class ReportService:
                 self.plugin.logger.warning("neko_qq: report failed: %s", exc)
 
     # -- summary / delivery ------------------------------------------------
-    def _transcript(self, chat_type: str, chat_id: Any, start_ts: float, limit: int = 120) -> List[str]:
-        rows = self.plugin.sqlite.messages_after(chat_type, chat_id, start_ts, limit=limit)
+    def _transcript(
+        self,
+        chat_type: str,
+        chat_id: Any,
+        start_ts: float,
+        limit: int = 120,
+        end_ts: Optional[float] = None,
+    ) -> List[str]:
+        if end_ts is None:
+            rows = self.plugin.sqlite.messages_after(chat_type, chat_id, start_ts, limit=limit)
+        else:
+            rows = self.plugin.sqlite.messages_between(chat_type, chat_id, start_ts, end_ts, limit=limit)
         lines: List[str] = []
         for row in rows:
             text = (row.get("text") or "").strip()
@@ -230,7 +253,19 @@ class ReportService:
         chat_id = session["chat_id"]
         keyword = str(session.get("keyword") or "")
         limit = max(10, min(300, int(self.plugin.cfg.get("report.max_messages", 120) or 120)))
-        lines = self._transcript(chat_type, chat_id, float(session["first_ts"]), limit=limit)
+        end_ts = float(session.get("last_ts") or time.time())
+        last_id = session.get("last_id")
+        if last_id not in (None, ""):
+            stored = self.plugin.sqlite.message_ts(last_id)
+            if stored:
+                end_ts = stored
+        lines = self._transcript(
+            chat_type,
+            chat_id,
+            float(session["first_ts"]),
+            limit=limit,
+            end_ts=end_ts + 0.001,
+        )
         if not lines:
             return {"ok": False, "error": "没有可汇报的消息"}
         summary = await self._summary(chat_type, chat_id, lines, keyword)
@@ -273,6 +308,17 @@ class ReportService:
         summary = await self._summary(chat_type, chat_id, lines, keyword or "、".join(words[:5]))
         return {"chat": self._chat_label(chat_type, chat_id), "lines": lines[-60:], "summary": summary}
 
+    def cancel_pending(self, chat_type: str, chat_id: Any) -> int:
+        """Drop a scheduled keyword report for this chat, if any."""
+        key = f"{chat_type}:{str(chat_id)}"
+        session = self._pending.pop(key, None)
+        if not session:
+            return 0
+        task = session.get("task")
+        if task and not task.done():
+            task.cancel()
+        return 1
+
     async def force(self, chat_type: str, chat_id: Any) -> Dict[str, Any]:
         now = time.time()
         session = {
@@ -283,6 +329,10 @@ class ReportService:
             "hits": 1,
             "keyword": "手动测试",
         }
+        if self.plugin.logger:
+            self.plugin.logger.info(
+                "neko_qq: report manual fire %s:%s (no debounce)", session["chat_type"], session["chat_id"]
+            )
         return await self._fire(session)
 
     def stop(self) -> None:
