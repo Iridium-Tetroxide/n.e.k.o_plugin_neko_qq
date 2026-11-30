@@ -29,7 +29,7 @@ from plugin.sdk.plugin import (
 from .core.config import DEFAULTS, ConfigStore
 from .core.llm import LLMError, LLMHub
 from .core.store import Store
-from .features.affect import FavorService, MoodService
+from .features.affect import FavorService, MoodService, extract_favor_delta
 from .features.bili import BiliService
 from .features.imagegen import ImageError, ImageService
 from .features.mail import MailService
@@ -774,6 +774,25 @@ class NekoQQPlugin(NekoPluginBase):
             )
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"调试失败: {exc}"))
+
+    @plugin_entry(
+        id="debug_favor_parse",
+        name="调试好感标记解析",
+        description="把一段模型回复交给好感标记解析器，返回清理后的文本与识别到的变化值。",
+        input_schema={
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+        },
+        metadata={"agent_hidden": True},
+        timeout=30.0,
+    )
+    async def debug_favor_parse(self, text: str = "", **_):
+        try:
+            cleaned, delta = extract_favor_delta(str(text or ""))
+            return Ok({"cleaned": cleaned, "delta": delta})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"解析失败: {exc}"))
 
     # -- qzone -------------------------------------------------------------
     @plugin_entry(id="qzone_status", name="QQ空间状态", description="查看QQ空间 cookie、今日发布数与下次时间。", timeout=60.0)

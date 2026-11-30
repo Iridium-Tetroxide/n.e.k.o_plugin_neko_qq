@@ -126,8 +126,10 @@ class PersonaService:
         if speaker_qq and cfg.get("favor.enabled", True) and cfg.get("favor.bot_decides", True):
             max_step = int(cfg.get("favor.max_step", 5) or 5)
             rules += (
-                "\n7. 每次正常回复的最后，另起一行写 <favor>数字</favor>，表示这次互动让你对对方的好感变化，"
-                f"范围 -{max_step} 到 +{max_step}，0 表示不变。这一行会被插件读取并隐藏，不会发给对方。\n"
+                "\n7. 每次正常回复的最后，另起一行写好感标记，格式必须逐字为半角 <favor>+1</favor> 这种形式"
+                f"（数字范围 -{max_step} 到 +{max_step}，0 表示不变）：尖括号、小写 favor、斜杠都不能改动，"
+                "中间不要插空格、竖线、问号或别的文字。这一行会被插件读取并隐藏，不会发给对方。"
+                "如果无法保证格式完全正确，就整行省略，不要写任何其他形式的标签。\n"
                 "8. 只有确实让你开心、被关心或被冒犯时才加减；不要每句话都加分。"
                 "好感越高，同样的话能带来的提升越少；每天的好感变化有上限，请珍惜额度。"
             )

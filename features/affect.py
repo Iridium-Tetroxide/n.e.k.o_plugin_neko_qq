@@ -12,22 +12,43 @@ import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..core.util import clamp
+from ..core.util import clamp, strip_favor_tags
 
 FAVOR_TAG_RE = re.compile(r"<favor>\s*([+-]?\d+(?:\.\d+)?)\s*</favor>", re.IGNORECASE)
+_FAVOR_LINE_RE = re.compile(r"[+-]?\d+(?:\.\d+)?")
 
 
 def extract_favor_delta(text: str) -> Tuple[str, Optional[float]]:
-    """Remove the hidden favor tag from a reply and return its numeric value."""
+    """Remove the hidden favor tag from a reply and return its numeric value.
+
+    Models occasionally mangle the opening tag (``< favor>``, ``<|favor>``,
+    ``<վարor>``, ``<особо>``), so fall back to the first signed number on any
+    tag-like line that mentions ``favor``.
+    """
     raw = text or ""
+    delta: Optional[float] = None
     match = FAVOR_TAG_RE.search(raw)
-    if not match:
-        return raw, None
-    cleaned = FAVOR_TAG_RE.sub("", raw).rstrip()
-    try:
-        return cleaned, float(match.group(1))
-    except (TypeError, ValueError):
-        return cleaned, None
+    if match:
+        try:
+            delta = float(match.group(1))
+        except (TypeError, ValueError):
+            delta = None
+    else:
+        for line in raw.splitlines():
+            low = line.lower()
+            if "favor" not in low:
+                continue
+            if not (line.lstrip().startswith(("<", "＜")) or "</" in low):
+                continue
+            found = _FAVOR_LINE_RE.search(line)
+            if not found:
+                continue
+            try:
+                delta = float(found.group(0))
+            except ValueError:
+                delta = None
+            break
+    return strip_favor_tags(raw), delta
 
 
 POSITIVE_WORDS = (

@@ -252,11 +252,33 @@ def first_line(text: str, limit: int = 80) -> str:
 
 
 FAVOR_TAG_RE = re.compile(r"<favor>\s*[+-]?\d+(?:\.\d+)?\s*</favor>", re.IGNORECASE)
+# Tags in the wild are frequently mangled by the model: "< favor>", "<|favor>",
+# "<վարor>1</favor>", "<особо>+1</favor>", or "< favor +1? > ...".  Match any
+# XML-ish tag pair that carries a signed number so none of it reaches QQ.
+_FAVOR_TAG_PAIR_RE = re.compile(
+    r"[<＜][^<>＞\r\n]{0,40}[>＞]\s*[+-]?\d+(?:\.\d+)?\s*[<＜]\s*/\s*[^<>＞\r\n]{0,40}[>＞]"
+)
+
+
+def _is_favor_tag_line(line: str) -> bool:
+    text = (line or "").strip()
+    if not text or text[0] not in "<＜":
+        return False
+    if "favor" in text.lower():
+        return True
+    return bool(_FAVOR_TAG_PAIR_RE.search(text))
 
 
 def strip_favor_tags(text: str) -> str:
-    """Remove hidden favor tags that leak from the shared persona prompt."""
-    return FAVOR_TAG_RE.sub("", text or "").strip()
+    """Remove hidden favor tags, including the malformed ones models emit."""
+    kept: List[str] = []
+    for line in (text or "").splitlines():
+        if _is_favor_tag_line(line):
+            continue
+        line = FAVOR_TAG_RE.sub("", line)
+        line = _FAVOR_TAG_PAIR_RE.sub("", line)
+        kept.append(line)
+    return "\n".join(kept).strip()
 
 
 _QUOTE_CUT_RE = re.compile(
