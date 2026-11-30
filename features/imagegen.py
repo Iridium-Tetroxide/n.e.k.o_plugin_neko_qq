@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -58,6 +59,32 @@ class ImageService:
                 continue
         self._presets_cache = (time.time(), data)
         return data
+
+    def catalog_hint(self, max_presets: int = 9, desc_chars: int = 90) -> str:
+        """A short character catalogue used when the model looks at a picture.
+
+        It is only a reference: the reply prompt tells the model to name a
+        character solely when the visual traits clearly match, otherwise to
+        describe the picture without forcing a preset.
+        """
+        lines: List[str] = []
+        for preset in self.presets()[:max_presets]:
+            name = str(preset.get("name") or "").strip()
+            if not name:
+                continue
+            aliases = [str(a).strip() for a in (preset.get("aliases") or []) if str(a).strip()]
+            desc = re.sub(r"\s+", " ", str(preset.get("appearance") or "")).strip()
+            if len(desc) > desc_chars:
+                desc = desc[:desc_chars].rstrip("，,。 ") + "…"
+            label = f"{name}（{' / '.join(aliases[:3])}）" if aliases else name
+            lines.append(f"- {label}：{desc}" if desc else f"- {label}")
+        if not lines:
+            return ""
+        return (
+            "【参考角色库】只有图中角色的发色、发型、服装、配饰等特征明显吻合时才点名"
+            "（例如「这是 Claude（橙发文学大小姐）」）；只是风格相似、看不清或特征对不上时，"
+            "就正常描述画面，不要硬套、不要猜。\n" + "\n".join(lines)
+        )
 
     @staticmethod
     def _alias_candidates(preset: Dict[str, Any]) -> List[str]:

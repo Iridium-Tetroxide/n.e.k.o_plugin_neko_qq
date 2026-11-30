@@ -272,7 +272,9 @@ class QQBot:
         return text, list(parsed.get("images") or [])
 
     @staticmethod
-    def _attach_images(messages: List[Dict[str, Any]], data_urls: List[str]) -> List[Dict[str, Any]]:
+    def _attach_images(
+        messages: List[Dict[str, Any]], data_urls: List[str], hint: str = ""
+    ) -> List[Dict[str, Any]]:
         if not data_urls or not messages:
             return messages
         for message in reversed(messages):
@@ -281,6 +283,8 @@ class QQBot:
             parts: List[Dict[str, Any]] = [{"type": "text", "text": str(message.get("content") or "")}]
             for url in data_urls:
                 parts.append({"type": "image_url", "image_url": {"url": url}})
+            if hint:
+                parts.append({"type": "text", "text": hint})
             message["content"] = parts
             break
         return messages
@@ -393,7 +397,11 @@ class QQBot:
                 if data_url:
                     data_urls.append(data_url)
             if data_urls:
-                self._attach_images(messages, data_urls)
+                try:
+                    hint = self.plugin.image.catalog_hint()
+                except Exception:  # noqa: BLE001
+                    hint = ""
+                self._attach_images(messages, data_urls, hint)
         try:
             answer = await self.plugin.llm.complete(provider, system, messages)
         except Exception as exc:  # noqa: BLE001
