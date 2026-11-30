@@ -69,7 +69,7 @@ class ImageService:
         return names
 
     def resolve_prompt(self, text: str) -> Tuple[str, str]:
-        """Return (prompt, preset_name).  Prefix a matched preset appearance."""
+        """Return (prompt, preset_name).  Case-insensitive; aliases may appear anywhere."""
         body = str(text or "").strip()
         if body[:7].lower() == "prompt:":
             body = body[7:].strip()
@@ -78,21 +78,27 @@ class ImageService:
         lowered = body.lower()
         best: Optional[Dict[str, Any]] = None
         best_len = 0
+        best_at = len(body) + 1
+        best_alias = ""
         for preset in self.presets():
             for alias in self._alias_candidates(preset):
-                low = alias.lower()
-                if not low or not lowered.startswith(low):
+                low = alias.lower().strip()
+                if not low:
                     continue
-                rest = body[len(alias):]
-                if rest and rest[0] not in " \t　,，:：、-—~":
+                idx = lowered.find(low)
+                if idx < 0:
                     continue
-                if len(alias) > best_len:
-                    best, best_len = preset, len(alias)
+                # Prefer the longest alias; for ties prefer the earliest mention.
+                if len(low) > best_len or (len(low) == best_len and idx < best_at):
+                    best, best_len, best_at, best_alias = preset, len(low), idx, alias
         if not best:
             return body, ""
         appearance = str(best.get("appearance") or "").strip()
-        rest = body[best_len:].strip(" \t　,，:：、-—~")
-        prompt = f"{appearance}, {rest}" if rest else appearance
+        if best_at == 0:
+            rest = body[best_len:].strip(" \t　,，:：、-—~")
+            prompt = f"{appearance}, {rest}" if rest else appearance
+        else:
+            prompt = f"{appearance}, {body}" if appearance else body
         return prompt, str(best.get("name") or "")
 
     def _provider(self) -> Dict[str, Any]:

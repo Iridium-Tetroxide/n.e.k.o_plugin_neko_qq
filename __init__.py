@@ -621,6 +621,7 @@ class NekoQQPlugin(NekoPluginBase):
                 "text": {"type": "string", "description": "消息内容"},
                 "at_me": {"type": "boolean", "description": "是否 @ 了机器人"},
                 "reply_id": {"type": "string", "description": "可选：引用消息的 ID，用来测试看图"},
+                "images": {"type": "array", "items": {"type": "string"}, "description": "可选：图片 URL 列表，用来模拟带图消息"},
             },
             "required": ["chat_type", "chat_id", "qq", "text"],
         },
@@ -636,11 +637,19 @@ class NekoQQPlugin(NekoPluginBase):
         name: str = "",
         at_me: bool = False,
         reply_id: str = "",
+        images: Optional[List[str]] = None,
         **_,
     ):
         try:
             result = await self.bot.simulate(
-                chat_type, str(chat_id), str(qq), str(name or qq), str(text), bool(at_me), str(reply_id or "")
+                chat_type,
+                str(chat_id),
+                str(qq),
+                str(name or qq),
+                str(text),
+                bool(at_me),
+                str(reply_id or ""),
+                [str(url) for url in (images or []) if url],
             )
             return Ok(result)
         except Exception as exc:  # noqa: BLE001
@@ -973,6 +982,25 @@ class NekoQQPlugin(NekoPluginBase):
             )
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"读取预设词库失败: {exc}"))
+
+    @plugin_entry(
+        id="debug_image_resolve",
+        name="解析生图预设",
+        description="输入一段生图描述，查看匹配到的预设和最终 prompt（不消耗额度）。",
+        input_schema={
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+        },
+        metadata={"agent_hidden": True},
+        timeout=30.0,
+    )
+    async def debug_image_resolve(self, text: str, **_):
+        try:
+            prompt, preset = self.image.resolve_prompt(str(text or ""))
+            return Ok({"preset": preset, "prompt": prompt})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"解析失败: {exc}"))
 
     @plugin_entry(
         id="image_status",

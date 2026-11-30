@@ -44,6 +44,7 @@ class Store:
                     text TEXT DEFAULT '',
                     role TEXT DEFAULT 'user',
                     message_id TEXT DEFAULT '',
+                    media TEXT DEFAULT '',
                     ts REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_type, chat_id, ts);
@@ -133,6 +134,9 @@ class Store:
                 );
                 """
             )
+            cols = {str(row["name"]) for row in conn.execute("PRAGMA table_info(messages)")}
+            if "media" not in cols:
+                conn.execute("ALTER TABLE messages ADD COLUMN media TEXT DEFAULT ''")
 
     # -- messages ----------------------------------------------------------
     def add_message(
@@ -144,12 +148,27 @@ class Store:
         name: str = "",
         role: str = "user",
         message_id: Any = "",
+        media: Optional[List[str]] = None,
         ts: Optional[float] = None,
     ) -> None:
+        payload = ""
+        if media:
+            payload = json.dumps([str(url) for url in media if url][:4], ensure_ascii=False)
         with self._conn() as conn:
             conn.execute(
-                "INSERT INTO messages(chat_type, chat_id, qq, name, text, role, message_id, ts) VALUES (?,?,?,?,?,?,?,?)",
-                (chat_type, str(chat_id), str(qq or ""), name or "", text or "", role, str(message_id or ""), ts or time.time()),
+                "INSERT INTO messages(chat_type, chat_id, qq, name, text, role, message_id, media, ts) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    chat_type,
+                    str(chat_id),
+                    str(qq or ""),
+                    name or "",
+                    text or "",
+                    role,
+                    str(message_id or ""),
+                    payload,
+                    ts or time.time(),
+                ),
             )
 
     def recent_messages(self, chat_type: str, chat_id: Any, limit: int = 50) -> List[Dict[str, Any]]:
@@ -160,6 +179,27 @@ class Store:
                 (chat_type, str(chat_id), limit),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def recent_media(self, chat_type: str, chat_id: Any, limit: int = 30) -> List[str]:
+        """Return image URLs from the newest messages of a chat (newest first)."""
+        limit = max(1, min(200, int(limit)))
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT media FROM messages WHERE chat_type=? AND chat_id=? AND media<>'' "
+                "ORDER BY ts DESC, id DESC LIMIT ?",
+                (chat_type, str(chat_id), limit),
+            ).fetchall()
+        urls: List[str] = []
+        for row in rows:
+            try:
+                items = json.loads(row["media"] or "[]")
+            except (TypeError, ValueError):
+                items = []
+            for url in items:
+                url = str(url or "")
+                if url and url not in urls:
+                    urls.append(url)
+        return urls[:4]
 
     def messages_after(self, chat_type: str, chat_id: Any, ts: float, limit: int = 200) -> List[Dict[str, Any]]:
         with self._conn() as conn:

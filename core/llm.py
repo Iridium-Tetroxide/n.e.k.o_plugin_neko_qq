@@ -56,6 +56,7 @@ def normalize_provider(raw: Dict[str, Any]) -> Dict[str, Any]:
     provider.setdefault("temperature", 0.8)
     provider.setdefault("max_tokens", 800)
     provider.setdefault("timeout", 120)
+    provider.setdefault("vision", kind != "host")
     return provider
 
 

@@ -48,8 +48,11 @@ class MemoryService:
         name: str = "",
         role: str = "user",
         message_id: Any = "",
+        media: Optional[List[str]] = None,
     ) -> None:
-        self.plugin.sqlite.add_message(chat_type, chat_id, text, qq=qq, name=name, role=role, message_id=message_id)
+        self.plugin.sqlite.add_message(
+            chat_type, chat_id, text, qq=qq, name=name, role=role, message_id=message_id, media=media
+        )
 
     def wake(self, chat_type: str, chat_id: Any) -> None:
         self.plugin.sqlite.set_kv(f"wake:{chat_type}:{chat_id}", {"ts": time.time(), "at": time.time()})

@@ -73,6 +73,7 @@ class QQBot:
         text: str,
         at_me: bool = False,
         reply_id: str = "",
+        images: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """Run the reply pipeline against a synthetic OneBot event (no message is sent)."""
         cfg = self.plugin.cfg
@@ -90,6 +91,9 @@ class QQBot:
             segments.append({"type": "reply", "data": {"id": str(reply_id)}})
         if at_me:
             segments.append({"type": "at", "data": {"qq": self_id}})
+        for url in images or []:
+            if url:
+                segments.append({"type": "image", "data": {"url": str(url), "file": str(url)}})
         segments.append({"type": "text", "data": {"text": text}})
         message_id = int(time.time() * 1000)
         event = {
@@ -218,6 +222,17 @@ class QQBot:
         lowered = (text or "").lower()
         return any(str(w).lower() in lowered for w in (self.plugin.cfg.get("reply.wake_words", []) or []) if str(w).strip())
 
+    @staticmethod
+    def _wants_image(text: str) -> bool:
+        """True when the message seems to refer to an image already in the chat."""
+        return bool(
+            re.search(
+                r"(图片|照片|截图|画面|看图|看看这|看看上|上面那张|上面这张|刚才那张|刚才这张|"
+                r"这张图|那张图|图里|图中|这几张|那几张|表情包|表情|画的|绘)",
+                str(text or ""),
+            )
+        )
+
     def _normal_chance(self, cfg: Dict[str, Any], chat_type: str) -> float:
         """Per-chat-type ordinary-message reply chance (-1 falls back to the legacy global)."""
         key = "reply.group_chance" if chat_type == "group" else "reply.private_chance"
@@ -296,6 +311,10 @@ class QQBot:
             if src and src not in images:
                 images.append(src)
         images = images[:2]
+        if not images and self._wants_image(text):
+            # "看看上面那张图" refers to an image that is no longer the current message:
+            # reuse the newest image URLs cached with chat history.
+            images = self.plugin.sqlite.recent_media(chat_type, chat_id, 30)[:2]
         if not text and not quoted_text and not images:
             return
         gate_text = text or ("[图片]" if images else "")
@@ -350,7 +369,7 @@ class QQBot:
 
         if decision == "skip":
             self.stats["silent"] += 1
-            self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id)
+            self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id, media=images)
             self.plugin.mood.observe(gate_text, 0.4)
             return
 
@@ -360,7 +379,7 @@ class QQBot:
             self.stats["errors"] += 1
             if self.plugin.logger:
                 self.plugin.logger.warning("neko_qq: no model configured, cannot reply")
-            self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id)
+            self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id, media=images)
             return
 
         system = self.plugin.persona.system_prompt(chat_type, chat_id, qq)
@@ -389,17 +408,17 @@ class QQBot:
                     self.stats["errors"] += 1
                     if self.plugin.logger:
                         self.plugin.logger.warning("neko_qq: model call failed: %s", exc2)
-                    self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id)
+                    self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id, media=images)
                     return
             else:
                 self.stats["errors"] += 1
                 if self.plugin.logger:
                     self.plugin.logger.warning("neko_qq: model call failed: %s", exc)
-                self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id)
+                self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id, media=images)
                 return
 
         marker = str(cfg.get("reply.no_reply_marker", "[…]") or "[…]")
-        self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id)
+        self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id, media=images)
         cleaned, favor_delta = extract_favor_delta(answer)
         self.last_favor_delta = favor_delta
         if looks_like_silence(cleaned, marker):
