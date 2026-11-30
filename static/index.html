@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>N.E.K.O. QQ 助手 · 设置</title>
-<link rel="stylesheet" href="./style.css?v=7">
+<link rel="stylesheet" href="./style.css?v=9">
 </head>
 <body>
 <div id="app">
@@ -299,12 +299,12 @@
 
         <div class="card">
           <h3>预览与测试</h3>
-          <p class="hint">选一个会话，把最近 24 小时的记录整理成汇报草稿。预览不会发送，也不会消耗邮件额度。</p>
+          <p class="hint">选一个会话，把最近 24 小时的记录整理成汇报草稿。预览不会发送，也不会消耗邮件额度；「立即汇报一次」留空会话号时会用最近有消息的会话。</p>
           <div class="grid two">
             <label class="field"><span>会话类型</span>
               <select id="report-type"><option value="group">群聊</option><option value="private">私聊</option></select>
             </label>
-            <label class="field"><span>群号 / QQ 号</span><input type="text" id="report-chat" placeholder="例如 1135076008"></label>
+            <label class="field"><span>群号 / QQ 号（可留空）</span><input type="text" id="report-chat" placeholder="留空 = 最近有消息的会话"></label>
           </div>
           <div class="row" style="margin-top:10px">
             <button class="btn" data-act="report-preview">预览汇报</button>
@@ -586,7 +586,7 @@
           <label class="switch"><input type="checkbox" data-path="mail.enabled"><span class="track"></span><b>启用邮箱查收</b></label>
           <div class="grid two" style="margin-top:12px">
             <label class="field"><span>邮箱地址</span><input type="text" data-path="mail.address" placeholder="xxxx@qq.com"></label>
-            <label class="field"><span>授权码</span><input type="password" data-path="mail.auth_code" data-secret="1" placeholder="未设置"></label>
+            <label class="field"><span>授权码</span><input type="password" data-path="mail.auth_code" data-secret="1" placeholder="未设置"><small>QQ 邮箱 → 设置 → 账号 → 开启 IMAP/SMTP → 生成授权码（16 位），不是 QQ 密码。</small></label>
             <label class="field"><span>IMAP 服务器</span><input type="text" data-path="mail.imap_host"></label>
             <label class="field"><span>IMAP 端口</span><input type="number" data-path="mail.imap_port"></label>
             <label class="field"><span>SMTP 服务器</span><input type="text" data-path="mail.smtp_host"></label>
@@ -629,8 +629,11 @@
           <div class="row" style="margin-top:14px">
             <button class="btn" data-act="mail-status">查看状态</button>
             <button class="btn primary" data-act="mail-check">立即查收</button>
+            <input type="text" id="mail-test-to" placeholder="测试发信到（留空 = 本邮箱）" style="min-width:240px">
+            <button class="btn" data-act="mail-test-send">测试发信</button>
             <span class="muted" id="mail-result"></span>
           </div>
+          <p class="hint">汇报走邮件前，先用「测试发信」确认 SMTP 授权码可用；失败时错误会直接显示在提示里。</p>
           <div class="hr"></div>
           <p class="hint">最近邮件</p>
           <div id="mail-recent" class="muted">暂无</div>
@@ -704,6 +707,6 @@
   </main>
 </div>
 <div id="toasts"></div>
-<script src="./app.js?v=7"></script>
+<script src="./app.js?v=9"></script>
 </body>
 </html>

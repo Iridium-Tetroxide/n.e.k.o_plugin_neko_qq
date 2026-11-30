@@ -72,6 +72,7 @@ class ReportService:
     def status(self) -> Dict[str, Any]:
         cfg = self.plugin.cfg
         last = self.plugin.sqlite.get_kv("report:last", {}) or {}
+        mail_ready = bool(self.plugin.mail.configured())
         return {
             "enabled": bool(cfg.get("report.enabled", False)),
             "keywords": cfg.string_list("report.keywords"),
@@ -79,7 +80,8 @@ class ReportService:
             "channel": str(cfg.get("report.channel", "private") or "private"),
             "email": self._email_target(),
             "email_configured": bool(self._email_target()),
-            "mail_ready": bool(self.plugin.mail.configured()),
+            "mail_ready": mail_ready,
+            "mail_error": "" if mail_ready else "邮箱未配置或缺少 SMTP 授权码",
             "owner": self._owner(),
             "pending": len(self._pending),
             "last": last,
@@ -207,11 +209,16 @@ class ReportService:
                 results["private"] = {"ok": False, "error": "没有设置主人 QQ"}
         if channel in ("email", "both"):
             target = self._email_target()
-            if target:
+            if not target:
+                results["email"] = {"ok": False, "error": "没有汇报邮箱，也没有已绑定邮箱"}
+            elif not self.plugin.mail.configured():
+                results["email"] = {
+                    "ok": False,
+                    "error": "邮箱未配置或缺少 SMTP 授权码，请到「QQ 邮箱」页填写地址和授权码",
+                }
+            else:
                 subject = self._title(session) + (f" · {keyword}" if keyword else "")
                 results["email"] = await self.plugin.mail.send_report(target, subject, summary)
-            else:
-                results["email"] = {"ok": False, "error": "没有汇报邮箱，也没有已绑定邮箱"}
         if channel == "both" and not (results["private"] or {}).get("ok") and not (results["email"] or {}).get("ok"):
             results["ok"] = False
         else:
@@ -228,6 +235,13 @@ class ReportService:
             return {"ok": False, "error": "没有可汇报的消息"}
         summary = await self._summary(chat_type, chat_id, lines, keyword)
         outcome = await self._deliver(session, summary, keyword)
+        errors = [
+            str(part.get("error") or "")
+            for part in (outcome.get("private"), outcome.get("email"))
+            if isinstance(part, dict) and part.get("error")
+        ]
+        outcome["error"] = "；".join(errors)
+        outcome["summary"] = summary
         record = {
             "ts": time.time(),
             "chat_type": chat_type,
@@ -237,6 +251,7 @@ class ReportService:
             "channel": outcome.get("channel"),
             "summary": summary[:600],
             "ok": outcome.get("ok"),
+            "error": outcome.get("error", ""),
         }
         try:
             self.plugin.sqlite.set_kv("report:last", record)

@@ -323,7 +323,14 @@ class ConfigStore:
             raise ValueError("config must be an object")
         incoming = self._strip_masked(incoming)
         self._preserve_provider_secrets(incoming)
-        self.data = _deep_merge(DEFAULTS, incoming)
+        # Merge into the live config, not DEFAULTS: stripped secrets (mail auth
+        # code, OneBot token, cookies...) must keep their current values.
+        self.data = _deep_merge(self.data, incoming)
+        await self.save()
+        return self.data
+
+    async def reset(self) -> Dict[str, Any]:
+        self.data = copy.deepcopy(DEFAULTS)
         await self.save()
         return self.data
 

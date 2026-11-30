@@ -111,6 +111,18 @@
     return res;
   }
 
+  function errorText(value, fallback) {
+    let text;
+    if (value == null || value === '') text = fallback || '';
+    else if (typeof value === 'string') text = value;
+    else if (typeof value === 'object' && value.message != null) text = errorText(value.message, fallback);
+    else { try { text = JSON.stringify(value); } catch (err) { text = fallback || String(value); } }
+    // The host wraps our Err message in "Plugin 'x' entry 'y' execution failed:".
+    const wrap = /^Plugin '[^']*' entry '[^']*' execution failed:\s*/;
+    for (let i = 0; i < 3 && wrap.test(text); i += 1) text = text.replace(wrap, '');
+    return text;
+  }
+
   async function runEntry(entryId, args, timeoutMs) {
     const res = await postRun({ plugin_id: PLUGIN_ID, entry_id: entryId, args: args || {} });
     const text = await res.text();
@@ -119,7 +131,7 @@
       try {
         const body = JSON.parse(text);
         const detail = body.detail || body.message || body;
-        message = typeof detail === 'string' ? detail : JSON.stringify(detail);
+        message = errorText(detail, text);
       } catch (err) { /* keep raw text */ }
       throw new Error(message || ('HTTP ' + res.status));
     }
@@ -137,7 +149,7 @@
       status = last.status || status;
     }
     if (status !== 'succeeded') {
-      throw new Error(last.message || last.error || ('运行失败：' + status));
+      throw new Error(errorText(last.message || last.error, '运行失败：' + status));
     }
     const exportRes = await fetch('/runs/' + encodeURIComponent(runId) + '/export', { credentials: 'same-origin' });
     if (!exportRes.ok) throw new Error('读取运行结果失败（HTTP ' + exportRes.status + '）');
@@ -1242,8 +1254,10 @@
     }
     const when = new Date(last.ts * 1000).toLocaleString();
     const where = (last.chat_type === 'group' ? '群 ' : '私聊 ') + (last.chat_id || '');
-    const channel = { private: 'QQ 私聊', email: '邮件', both: '私聊 + 邮件' }[last.channel] || last.channel || '';
-    el.textContent = '最近一次：' + when + ' · ' + where + ' · ' + channel + ' · ' + (last.ok ? '已发送' : '发送失败');
+    const channel = { private: 'QQ 私聊', email: '邮件', both: '私聊 + 邮件', random: '由模型选择' }[last.channel] || last.channel || '';
+    let text = '最近一次：' + when + ' · ' + where + ' · ' + channel + ' · ' + (last.ok ? '已发送' : '发送失败');
+    if (!last.ok && last.error) text += '\n原因：' + last.error;
+    el.textContent = text;
   }
 
   async function actReportPreview(button) {
@@ -1267,24 +1281,37 @@
   }
 
   async function actReportNow(button) {
-    const chatId = ($('#report-chat') || {}).value || '';
+    const chatId = (($('#report-chat') || {}).value || '').trim();
     const chatType = ($('#report-type') || {}).value || 'group';
-    if (!chatId.trim()) { toast('先填写群号或 QQ 号', 'err'); return; }
-    if (!window.confirm('立即把 ' + chatId.trim() + ' 最近 24 小时的记录汇总并发给主人？')) return;
-    if (button) button.disabled = true;
+    const label = chatId || '最近一个会话';
+    if (!window.confirm('立即把「' + label + '」最近 24 小时的记录汇总并发给主人？')) return;
+    const out = $('#report-result');
+    const oldText = button ? button.textContent : '';
+    if (button) { button.disabled = true; button.textContent = '汇总中…'; }
+    if (out) { out.hidden = false; out.textContent = '正在汇总并发送，通常需要 10～40 秒，请稍等…'; }
     try {
-      const result = await runEntry('report_now', { chat_type: chatType, chat_id: chatId.trim() }, 240000);
-      const out = $('#report-result');
-      if (out && result.summary) {
-        out.hidden = false;
-        out.textContent = '【' + result.channel + '】\n\n' + result.summary;
-      }
-      toast(result.ok ? '汇报已发送' : '汇报发送失败', result.ok ? 'ok' : 'err');
+      const result = await runEntry('report_now', { chat_type: chatType, chat_id: chatId }, 240000);
+      if (out) out.textContent = '【' + (result.channel || '') + '】\n\n' + (result.summary || '');
+      toast('汇报已发送', 'ok');
       await loadState(true);
     } catch (err) {
+      if (out) out.textContent = err.message || '汇报失败';
       toast('汇报失败：' + err.message, 'err');
     } finally {
-      if (button) button.disabled = false;
+      if (button) { button.disabled = false; button.textContent = oldText; }
+    }
+  }
+
+  async function actMailTestSend(button) {
+    const to = (($('#mail-test-to') || {}).value || '').trim();
+    if (button) { button.disabled = true; button.textContent = '发送中…'; }
+    try {
+      const result = await runEntry('mail_test_send', { to }, 90000);
+      toast('测试邮件已发往 ' + (result.to || to), 'ok');
+    } catch (err) {
+      toast('测试发信失败：' + err.message, 'err');
+    } finally {
+      if (button) { button.disabled = false; button.textContent = '测试发信'; }
     }
   }
 
@@ -1571,6 +1598,7 @@
         'mem-refresh': loadMemoryOverview,
         'report-preview': () => actReportPreview(button),
         'report-now': () => actReportNow(button),
+        'mail-test-send': () => actMailTestSend(button),
         'mem-edit': () => actMemEdit(button.dataset.id, button.dataset.group),
         'mem-save': () => actMemSave(button.dataset.id),
         'mem-cancel': () => loadMemoryOverview(),

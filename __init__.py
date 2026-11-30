@@ -10,7 +10,6 @@ which calls the entries below through the host ``/runs`` bridge.
 from __future__ import annotations
 
 import asyncio
-import copy
 import json
 import os
 from pathlib import Path
@@ -321,7 +320,7 @@ class NekoQQPlugin(NekoPluginBase):
     )
     async def reset_config(self, **_):
         try:
-            await self.cfg.replace(copy.deepcopy(DEFAULTS))
+            await self.cfg.reset()
             self.qzone._cache = None
             return Ok({"ok": True, "config": self.cfg.redacted()})
         except Exception as exc:  # noqa: BLE001
@@ -910,6 +909,25 @@ class NekoQQPlugin(NekoPluginBase):
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"重置失败: {exc}"))
 
+    @plugin_entry(
+        id="mail_test_send",
+        name="测试发信",
+        description="用当前邮箱配置给指定地址发一封测试邮件，验证 SMTP 授权码是否可用。",
+        timeout=90.0,
+        input_schema={
+            "type": "object",
+            "properties": {"to": {"type": "string"}},
+        },
+    )
+    async def mail_test_send(self, to: str = "", **_):
+        try:
+            result = await self.mail.test_send(to)
+            if not result.get("ok"):
+                return Err(SdkError(str(result.get("error") or "未知错误")))
+            return Ok(result)
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"测试发信失败: {exc}"))
+
     @plugin_entry(id="report_status", name="汇报状态", description="查看汇报开关、关键词、等待时间、收件方式与最近一次汇报。", timeout=60.0)
     async def report_status(self, **_):
         try:
@@ -952,17 +970,23 @@ class NekoQQPlugin(NekoPluginBase):
                 "chat_type": {"type": "string", "enum": ["private", "group"], "default": "group"},
                 "chat_id": {"type": "string"},
             },
-            "required": ["chat_id"],
         },
         metadata={"agent_hidden": True},
     )
     async def report_now(self, chat_type: str = "group", chat_id: str = "", **_):
         try:
-            if not str(chat_id or "").strip():
-                return Err(SdkError("请填写群号或 QQ 号"))
-            if not self.cfg.get("report.enabled", False):
-                return Err(SdkError("汇报功能没开"))
-            return Ok(await self.report.force(chat_type, chat_id))
+            chat_id = str(chat_id or "").strip()
+            if not chat_id:
+                latest = self.sqlite.latest_chat()
+                if not latest:
+                    return Err(SdkError("还没有任何聊天记录，先让 bot 收到一条消息再试"))
+                chat_type = latest.get("chat_type") or chat_type
+                chat_id = str(latest.get("chat_id") or "")
+            outcome = await self.report.force(chat_type, chat_id)
+            if not outcome.get("ok"):
+                detail = outcome.get("error") or "发送失败，请检查汇报渠道配置"
+                return Err(SdkError(f"汇报已生成，但发送失败：{detail}"))
+            return Ok(outcome)
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"汇报失败: {exc}"))
 

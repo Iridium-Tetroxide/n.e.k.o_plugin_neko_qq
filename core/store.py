@@ -420,6 +420,14 @@ class Store:
             row = conn.execute("SELECT COUNT(*) AS n FROM mail_log WHERE ts>=?", (since,)).fetchone()
         return int(row["n"]) if row else 0
 
+    def latest_chat(self) -> Dict[str, Any]:
+        """Most recently active chat, used as a fallback for manual reports."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT chat_type, chat_id, ts FROM messages ORDER BY ts DESC, id DESC LIMIT 1"
+            ).fetchone()
+        return dict(row) if row else {}
+
     def count_mail_since(self, ts: float) -> int:
         with self._conn() as conn:
             row = conn.execute("SELECT COUNT(*) AS n FROM mail_log WHERE ts>=?", (float(ts),)).fetchone()

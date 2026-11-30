@@ -266,6 +266,24 @@ class MailService:
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
+    async def test_send(self, to_addr: str) -> Dict[str, Any]:
+        """Send a short SMTP test message and return the real error if it fails."""
+        cfg = self.plugin.cfg
+        if not self.configured():
+            return {"ok": False, "error": "还没有填写邮箱地址或 SMTP 授权码"}
+        to_addr = (to_addr or "").strip() or str(cfg.get("mail.address", "")).strip()
+        try:
+            await asyncio.to_thread(
+                self._send_report_sync,
+                cfg,
+                to_addr,
+                "【N.E.K.O.】发信测试",
+                "这是一封测试邮件。如果你收到了，说明插件的 SMTP 配置可用，汇报可以选择「邮件」。",
+            )
+            return {"ok": True, "to": to_addr}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
     # -- main check --------------------------------------------------------
     def mail_reading_disabled(self) -> bool:
         limits = self.plugin.cfg.get("mail.limits", {}) or {}
