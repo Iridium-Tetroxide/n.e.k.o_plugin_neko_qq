@@ -278,7 +278,11 @@ class MemoryService:
         for scope, scope_id, _count in scopes[:batch]:
             results.append(await self.compress_scope(scope, scope_id, force=force))
         merged = sum(1 for item in results if item.get("ok"))
-        saved = sum(max(0, int(item.get("before", 0)) - int(item.get("after", 0))) for item in results)
+        saved = sum(
+            max(0, int(item.get("before", 0)) - int(item.get("after", 0)))
+            for item in results
+            if item.get("ok")
+        )
         summary = {
             "ok": True,
             "mode": mode,
