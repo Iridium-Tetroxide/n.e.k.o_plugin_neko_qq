@@ -79,7 +79,6 @@ class ImageService:
         best: Optional[Dict[str, Any]] = None
         best_len = 0
         best_at = len(body) + 1
-        best_alias = ""
         for preset in self.presets():
             for alias in self._alias_candidates(preset):
                 low = alias.lower().strip()
@@ -90,7 +89,7 @@ class ImageService:
                     continue
                 # Prefer the longest alias; for ties prefer the earliest mention.
                 if len(low) > best_len or (len(low) == best_len and idx < best_at):
-                    best, best_len, best_at, best_alias = preset, len(low), idx, alias
+                    best, best_len, best_at = preset, len(low), idx
         if not best:
             return body, ""
         appearance = str(best.get("appearance") or "").strip()
