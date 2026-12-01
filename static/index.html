@@ -272,9 +272,20 @@
             <label class="field"><span>打字延迟上限（秒）</span><input type="number" step="0.1" min="0" data-path="reply.typing_max"></label>
           </div>
         </div>
+        <div class="card">
+          <h3>回复额度</h3>
+          <p class="hint">按「回复条数」计算：一次回复算一条（不按气泡数）。四个时间窗，<b>0 = 不限，-1 = 暂停回复</b>；超限时 bot 会保持安静，只记录消息不回复。@、被回复、主动插话都算。</p>
+          <label class="switch"><input type="checkbox" data-path="reply_quota.enabled"><span class="track"></span><b>启用回复额度</b></label>
+          <div class="grid two" style="margin-top:12px">
+            <label class="field"><span>10 分钟最多回复</span><input type="number" data-path="reply_quota.ten_minutes"></label>
+            <label class="field"><span>1 小时最多回复</span><input type="number" data-path="reply_quota.hour"></label>
+            <label class="field"><span>5 小时最多回复</span><input type="number" data-path="reply_quota.five_hours"></label>
+            <label class="field"><span>1 天最多回复</span><input type="number" data-path="reply_quota.day"></label>
+          </div>
+          <p class="hint" id="reply-quota-usage" style="margin-top:10px">读取中…</p>
+          <div class="quota-list" id="reply-quota-resets"></div>
+        </div>
       </section>
-
-      <!-- report -->
       <section class="tab" id="tab-report">
         <div class="card">
           <h3>汇报</h3>
@@ -381,15 +392,16 @@
           <div class="row" style="margin-top:10px">
             <input id="image-test-prompt" type="text" placeholder="试画描述，例如 白龙娘在雨里散步" style="flex:1;min-width:240px">
             <button class="btn" data-act="image-test">试画一张（消耗额度）</button>
-            <button class="btn" data-act="image-reset-quota">重置额度</button>
+            <button class="btn" data-act="image-reset-quota">重置全部</button>
             <span class="muted" id="image-quota"></span>
           </div>
+          <div class="quota-list" id="image-quota-detail"></div>
           <pre class="log" id="image-result" style="display:none"></pre>
         </div>
 
         <div class="card">
           <h3>生图预设词库</h3>
-          <p class="hint">从旧机器人导入的角色外观。发送 <code>/生图 GPT 在喝咖啡</code> 会先补上这个角色的外观描述，再接你的场景；别名不区分大小写，出现在句子里也能识别（例如 <code>/生图 让claude坐在窗边</code>）。</p>
+          <p class="hint">从旧机器人导入的角色外观。发送 <code>/生图 GPT 在喝咖啡</code> 会先补上这个角色的外观描述，再接你的场景；别名不区分大小写，出现在句子里也能识别（例如 <code>/生图 让claude坐在窗边</code>）。如果你自己写了服装或动作（例如 <code>Claude 学院风服装</code>），预设里冲突的服装/动作句子会被省略，但头饰、发饰等配饰会保留。</p>
           <div id="image-presets"><p class="muted">读取中…</p></div>
         </div>
       </section>

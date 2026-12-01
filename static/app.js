@@ -608,14 +608,37 @@
   let IMAGE_META = null;
   let IMAGE_PRESETS = [];
 
+  function quotaTotal(limit) {
+    const n = Number(limit) || 0;
+    if (n < 0) return '暂停';
+    if (n === 0) return '不限';
+    return String(n);
+  }
+
+  function quotaRows(items, act, labelSuffix) {
+    return (items || []).map((q) => `
+      <div class="quota-row">
+        <span>${esc(q.label)}</span>
+        <b>${Number(q.used) || 0}/${quotaTotal(q.limit)}</b>
+        <button class="btn small" data-act="${act}" data-window="${esc(q.key)}" data-label="${esc(q.label)}">重置这项</button>
+      </div>`).join('');
+  }
+
   function quotaText(meta) {
     const quota = (meta && meta.quota) || [];
-    return quota.map((q) => {
-      const limit = Number(q.limit) || 0;
-      if (limit < 0) return q.label + ' 暂停';
-      if (limit === 0) return q.label + ' 不限';
-      return q.label + ' 剩 ' + q.left + '/' + limit;
-    }).join(' · ');
+    return quota.map((q) => `${q.label} ${Number(q.used) || 0}/${quotaTotal(q.limit)}`).join(' · ');
+  }
+
+  function renderReplyQuota(rq) {
+    const data = rq || {};
+    const items = data.windows || [];
+    const hint = $('#reply-quota-usage');
+    if (hint) {
+      const summary = items.map((q) => `${q.label} ${Number(q.used) || 0}/${quotaTotal(q.limit)}`).join(' · ');
+      hint.textContent = (summary || '回复额度未启用或未读取到') + (data.reason ? '（' + data.reason + '）' : '');
+    }
+    const box = $('#reply-quota-resets');
+    if (box) box.innerHTML = data.enabled ? quotaRows(items, 'reply-reset-window') : '';
   }
 
   function renderImageTab() {
@@ -631,6 +654,8 @@
     }
     const quota = $('#image-quota');
     if (quota) quota.textContent = IMAGE_META ? quotaText(IMAGE_META) : '';
+    const detail = $('#image-quota-detail');
+    if (detail) detail.innerHTML = IMAGE_META ? quotaRows(IMAGE_META.quota || [], 'image-reset-window') : '';
   }
 
   function renderPresets() {
@@ -693,19 +718,20 @@
     }
   }
 
-  async function actResetQuota(button, entry, label) {
-    if (!(await askConfirm('确定把' + label + '的计数清零吗？只影响限速，不删除记录。'))) return;
+  async function actResetQuota(button, entry, label, window) {
+    const scope = window ? '「' + label + '」这一项' : label;
+    if (!(await askConfirm('确定把' + scope + '的计数清零吗？只影响限速，不删除记录。'))) return;
     const old = button.textContent;
     button.disabled = true;
     button.textContent = '重置中…';
     try {
-      const data = await runEntry(entry, {}, 30000);
+      const data = await runEntry(entry, window ? { window: window } : {}, 30000);
       if (entry === 'image_reset_quota' && data.quota) {
         IMAGE_META = Object.assign({}, IMAGE_META, { quota: data.quota });
         renderImageTab();
       }
       await loadState(true);
-      toast(label + '已重置', 'ok');
+      toast(scope + '已重置', 'ok');
     } catch (err) {
       toast('重置失败：' + err.message, 'err');
     } finally {
@@ -768,6 +794,7 @@
     renderRecent('mail-recent', mailItem, mail.recent);
     renderMailLimits(mail);
     renderReportLast(S.report || {});
+    renderReplyQuota(S.reply_quota || {});
     if (S.memory_compress) renderCompressStatus(S.memory_compress);
 
     const hint = $('#models-hint');
@@ -1729,6 +1756,8 @@
         'mail-check': actMailCheck,
         'mail-bindings': loadMailBindings,
         'image-reset-quota': () => actResetQuota(button, 'image_reset_quota', '生图额度'),
+        'image-reset-window': () => actResetQuota(button, 'image_reset_quota', button.dataset.label || '生图额度', button.dataset.window),
+        'reply-reset-window': () => actResetQuota(button, 'reply_reset_quota', button.dataset.label || '回复额度', button.dataset.window),
         'mail-reset-quota': () => actResetQuota(button, 'mail_reset_quota', '邮箱限速'),
       };
       const fn = handlers[act];

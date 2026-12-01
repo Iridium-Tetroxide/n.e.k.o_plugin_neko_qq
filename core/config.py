@@ -64,6 +64,13 @@ DEFAULTS: Dict[str, Any] = {
         "at_sender": True,
         "see_images": True,
     },
+    "reply_quota": {
+        "enabled": False,
+        "ten_minutes": 0,
+        "hour": 0,
+        "five_hours": 0,
+        "day": 0,
+    },
     "report": {
         "enabled": False,
         "keywords": [],

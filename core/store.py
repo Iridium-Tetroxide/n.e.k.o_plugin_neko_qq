@@ -82,6 +82,14 @@ class Store:
                 );
                 CREATE INDEX IF NOT EXISTS idx_image_usage_ts ON image_usage(ts);
 
+                CREATE TABLE IF NOT EXISTS reply_usage (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chat_type TEXT DEFAULT '',
+                    chat_id TEXT DEFAULT '',
+                    ts REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_reply_usage_ts ON reply_usage(ts);
+
                 CREATE TABLE IF NOT EXISTS kv (
                     k TEXT PRIMARY KEY,
                     v TEXT
@@ -319,6 +327,18 @@ class Store:
                 "SELECT qq, prompt, ts FROM image_usage ORDER BY ts DESC LIMIT ?", (max(1, int(limit)),)
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def count_reply_usage(self, since_ts: float) -> int:
+        with self._conn() as conn:
+            row = conn.execute("SELECT COUNT(*) AS n FROM reply_usage WHERE ts>?", (float(since_ts),)).fetchone()
+        return int(row["n"]) if row else 0
+
+    def log_reply_usage(self, chat_type: str, chat_id: Any) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO reply_usage(chat_type, chat_id, ts) VALUES (?,?,?)",
+                (str(chat_type or ""), str(chat_id or ""), time.time()),
+            )
 
     # -- memories ----------------------------------------------------------
     def add_memory(self, scope: str, scope_id: Any, text: str, kind: str = "note") -> int:

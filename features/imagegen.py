@@ -23,6 +23,40 @@ WINDOWS: Tuple[Tuple[str, int, str], ...] = (
     ("week", 604800, "7 天"),
 )
 
+# Used to drop preset clauses the user has already specified themselves.
+_CLOTHING_WORDS = (
+    "dress", "gown", "skirt", "overskirt", "underskirt", "blouse", "shirt", "uniform",
+    "outfit", "clothes", "clothing", "costume", "jacket", "coat", "robe", "suit",
+    "corset", "sash", "stockings", "tights", "shoes", "heels", "boots", "trousers",
+    "pants", "collar", "sleeve", "sleeves", "cuff", "cuffs", "neckline", "hem",
+    "embroidery", "embroidered", "lace", "lacy", "ruffle", "ruffles", "ruffled",
+    "pleat", "pleats", "pleated", "button", "buttons", "belt", "glove", "gloves",
+    "scarf", "apron", "vest", "cardigan", "sweater", "hoodie", "kimono", "qipao",
+    "hanfu", "pattern", "print", "tassel", "tassels",
+    "服装", "衣服", "裙子", "长裙", "短裙", "连衣裙", "校服", "学院风", "制服",
+    "外套", "衬衫", "西装", "长袍", "礼服", "裤", "丝袜", "鞋", "靴", "穿搭",
+    "领口", "衣领", "袖子", "袖口", "裙摆", "下摆", "刺绣", "蕾丝", "褶皱",
+    "荷叶边", "纽扣", "扣子", "腰带", "手套", "围巾", "披肩", "背心", "毛衣",
+    "卫衣", "和服", "旗袍", "汉服", "花纹", "图案", "流苏",
+)
+# Hair/head/body accessories are NOT clothing: even when a clothing instruction
+# collides with the preset, these details must stay.
+_ACCESSORY_WORDS = (
+    "hair", "head", "ornament", "ornaments", "clip", "clips", "bow", "bows",
+    "ribbon", "ribbons", "pendant", "pendants", "earring", "earrings",
+    "necklace", "necklaces", "bracelet", "bracelets", "ring", "rings",
+    "crown", "tiara", "hat", "headband",
+    "头饰", "发饰", "发夹", "蝴蝶结", "发带", "耳环", "项链", "手链", "戒指",
+    "王冠", "帽子", "发箍",
+)
+_ACTION_WORDS = (
+    "sitting", "standing", "lying", "walking", "running", "jumping", "reading",
+    "holding", "waving", "leaning", "looking", "pose", "action", "hands",
+    "坐", "站", "躺", "趴", "蹲", "跑", "跳", "走", "看书", "阅读", "拿着",
+    "抱", "挥", "靠", "倚", "看向", "回头", "伸手", "姿势", "动作", "打伞",
+    "喝", "吃", "抱膝", "托腮",
+)
+
 
 class ImageError(RuntimeError):
     pass
@@ -100,8 +134,28 @@ class ImageService:
             names.append(head)
         return names
 
-    def resolve_prompt(self, text: str) -> Tuple[str, str]:
-        """Return (prompt, preset_name).  Case-insensitive; aliases may appear anywhere."""
+    @staticmethod
+    def _match_words(haystack: str, words: Tuple[str, ...]) -> bool:
+        for word in words:
+            if word.isascii():
+                if re.search(r"(?<![a-z])" + re.escape(word) + r"(?![a-z])", haystack):
+                    return True
+            elif word in haystack:
+                return True
+        return False
+
+    @staticmethod
+    def _clause_kind(clause: str) -> str:
+        low = clause.lower()
+        if ImageService._match_words(low, _ACCESSORY_WORDS):
+            return "other"
+        if ImageService._match_words(low, _ACTION_WORDS):
+            return "action"
+        if ImageService._match_words(low, _CLOTHING_WORDS):
+            return "clothing"
+        return "other"
+
+    def resolve_prompt_detailed(self, text: str) -> Dict[str, Any]:
         body = str(text or "").strip()
         if body[:7].lower() == "prompt:":
             body = body[7:].strip()
@@ -123,14 +177,39 @@ class ImageService:
                 if len(low) > best_len or (len(low) == best_len and idx < best_at):
                     best, best_len, best_at = preset, len(low), idx
         if not best:
-            return body, ""
+            return {"prompt": body, "preset": "", "omitted": [], "kept": []}
+
         appearance = str(best.get("appearance") or "").strip()
-        if best_at == 0:
-            rest = body[best_len:].strip(" \t　,，:：、-—~")
-            prompt = f"{appearance}, {rest}" if rest else appearance
-        else:
-            prompt = f"{appearance}, {body}" if appearance else body
-        return prompt, str(best.get("name") or "")
+        wants_clothing = self._match_words(lowered, _CLOTHING_WORDS)
+        wants_action = self._match_words(lowered, _ACTION_WORDS)
+        kept: List[str] = []
+        omitted: List[str] = []
+        for clause in re.split(r"[,，;；]\s*", appearance):
+            part = clause.strip()
+            if not part:
+                continue
+            kind = self._clause_kind(part)
+            if (kind == "clothing" and wants_clothing) or (kind == "action" and wants_action):
+                omitted.append(part)
+            else:
+                kept.append(part)
+        supplement = ", ".join(kept)
+        rest = (body[:best_at] + body[best_at + best_len:]).strip()
+        rest = re.sub(r"^[\s,，。;；:：、\-—~]+", "", rest)
+        rest = re.sub(r"[\s,，;；:：、\-—~]+$", "", rest)
+        rest = re.sub(r"\s{2,}", " ", rest)
+        prompt = ", ".join(part for part in (supplement, rest) if part)
+        return {
+            "prompt": prompt,
+            "preset": str(best.get("name") or ""),
+            "omitted": omitted,
+            "kept": kept,
+        }
+
+    def resolve_prompt(self, text: str) -> Tuple[str, str]:
+        """Return (prompt, preset_name).  Preset clauses the user already specified are dropped."""
+        detail = self.resolve_prompt_detailed(text)
+        return str(detail.get("prompt") or ""), str(detail.get("preset") or "")
 
     def _provider(self) -> Dict[str, Any]:
         providers = self.plugin.llm.providers()
@@ -182,18 +261,38 @@ class ImageService:
     def _limit(self, key: str) -> int:
         return int(self._cfg(f"quota_{key}", 0) or 0)
 
-    def _reset_ts(self) -> float:
+    def _resets(self) -> Dict[str, float]:
         try:
-            return float(self.plugin.sqlite.get_kv("quota_reset:image", 0) or 0)
+            raw = self.plugin.sqlite.get_kv("quota_resets:image", {}) or {}
         except Exception:  # noqa: BLE001
-            return 0.0
+            raw = {}
+        if not isinstance(raw, dict):
+            raw = {}
+        out: Dict[str, float] = {}
+        for key, value in raw.items():
+            try:
+                out[str(key)] = float(value)
+            except Exception:  # noqa: BLE001
+                continue
+        return out
+
+    def _reset_ts(self, window: str = "") -> float:
+        resets = self._resets()
+        if window:
+            return float(resets.get(window, 0) or 0)
+        return max([0.0] + list(resets.values()))
 
     def quota(self) -> List[Dict[str, Any]]:
         now = time.time()
-        reset_at = self._reset_ts()
+        resets = self._resets()
+        try:
+            legacy = float(self.plugin.sqlite.get_kv("quota_reset:image", 0) or 0)
+        except Exception:  # noqa: BLE001
+            legacy = 0.0
         out: List[Dict[str, Any]] = []
         for key, seconds, label in WINDOWS:
             limit = self._limit(key)
+            reset_at = max(legacy, float(resets.get(key, 0) or 0))
             since = max(now - seconds, reset_at)
             used = self.plugin.sqlite.count_image_usage(since)
             out.append(
@@ -203,13 +302,22 @@ class ImageService:
                     "limit": limit,
                     "used": used,
                     "left": max(0, limit - used) if limit > 0 else -1,
+                    "reset_at": reset_at,
                 }
             )
         return out
 
-    def reset_quota(self) -> Dict[str, Any]:
-        self.plugin.sqlite.set_kv("quota_reset:image", time.time())
-        return {"ok": True, "quota": self.quota()}
+    def reset_quota(self, window: str = "") -> Dict[str, Any]:
+        now = time.time()
+        resets = self._resets()
+        key = str(window or "").strip()
+        if key in {w[0] for w in WINDOWS}:
+            resets[key] = now
+        else:
+            resets = {w[0]: now for w in WINDOWS}
+            self.plugin.sqlite.set_kv("quota_reset:image", now)
+        self.plugin.sqlite.set_kv("quota_resets:image", resets)
+        return {"ok": True, "window": key or "all", "quota": self.quota()}
 
     def _blocked(self) -> Optional[str]:
         for item in self.quota():
@@ -236,7 +344,9 @@ class ImageService:
         blocked = self._blocked()
         if blocked:
             raise ImageError(blocked)
-        prompt, preset = self.resolve_prompt(text)
+        detail = self.resolve_prompt_detailed(text)
+        prompt = str(detail.get("prompt") or "")
+        preset = str(detail.get("preset") or "")
         if not prompt:
             raise ImageError("要画什么呢？用 /生图 后面跟描述")
         target = self._target()
@@ -294,6 +404,7 @@ class ImageService:
             "ok": True,
             "prompt": prompt,
             "preset": preset,
+            "omitted": detail.get("omitted") or [],
             "model": model,
             "path": str(path),
             "bytes": data,
@@ -311,4 +422,5 @@ class ImageService:
             "presets": len(self.presets()),
             "recent": self.plugin.sqlite.recent_image_usage(10),
             "reset_at": self._reset_ts(),
+            "resets": self._resets(),
         }

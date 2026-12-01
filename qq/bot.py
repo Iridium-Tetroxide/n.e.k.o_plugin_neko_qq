@@ -383,6 +383,14 @@ class QQBot:
             self.plugin.mood.observe(gate_text, 0.4)
             return
 
+        allowed, quota_reason = self.plugin.reply_quota.allowed()
+        if not allowed:
+            self.stats["silent"] += 1
+            if self.plugin.logger:
+                self.plugin.logger.info("neko_qq: reply quota exhausted for %s/%s: %s", chat_type, chat_id, quota_reason)
+            self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id, media=images)
+            return
+
         history = self.plugin.memory.window(chat_type, chat_id)
         provider = self.plugin.llm.resolve(chat_type, chat_id)
         if not provider:
@@ -639,6 +647,7 @@ class QQBot:
         reply_to: Any = None,
         quote: Optional[bool] = None,
         at_qq: Any = None,
+        count_quota: bool = True,
     ) -> List[str]:
         cfg = self.plugin.cfg
         if quote is None:
@@ -677,6 +686,8 @@ class QQBot:
                 if self.plugin.logger:
                     self.plugin.logger.warning("neko_qq: send failed: %s", exc)
                 break
+        if sent_ids and count_quota:
+            self.plugin.reply_quota.record(chat_type, chat_id)
         return sent_ids
 
     # -- public helpers ----------------------------------------------------
@@ -687,7 +698,7 @@ class QQBot:
             if self.plugin.logger:
                 self.plugin.logger.info("neko_qq: [dry-run] %s/%s <- %s", chat_type, chat_id, text)
             return False
-        sent = await self._send_bubbles(chat_type, chat_id, [text], reply_to=reply_to)
+        sent = await self._send_bubbles(chat_type, chat_id, [text], reply_to=reply_to, count_quota=False)
         if sent:
             self.plugin.memory.record(chat_type, chat_id, text, qq="", name=self.plugin.persona.name(), role="assistant", message_id=sent[0])
             self._remember_sent(sent[0], chat_type, chat_id)
@@ -791,6 +802,9 @@ class QQBot:
             await self._proactive_say(group_id)
 
     async def _proactive_say(self, group_id: str) -> None:
+        allowed, _reason = self.plugin.reply_quota.allowed()
+        if not allowed:
+            return
         provider = self.plugin.llm.resolve("group", group_id)
         if not provider:
             return
@@ -810,7 +824,7 @@ class QQBot:
         bubbles = self._make_bubbles(strip_marker(cleaned, marker))
         if not bubbles:
             return
-        sent = await self._send_bubbles("group", group_id, bubbles)
+        sent = await self._send_bubbles("group", group_id, bubbles, count_quota=False)
         if sent:
             self.plugin.sqlite.log_proactive(group_id)
             self.plugin.memory.wake("group", group_id)

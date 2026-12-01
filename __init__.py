@@ -33,6 +33,7 @@ from .features.bili import BiliService
 from .features.imagegen import ImageError, ImageService
 from .features.mail import MailService
 from .features.qzone import QzoneService
+from .features.replyquota import ReplyQuotaService
 from .features.report import ReportService
 from .features.snowluma import SnowLumaService
 from .qq.bot import QQBot
@@ -59,6 +60,7 @@ class NekoQQPlugin(NekoPluginBase):
         self.mood = MoodService(self)
         self.favor = FavorService(self)
         self.image = ImageService(self)
+        self.reply_quota = ReplyQuotaService(self)
         self.onebot = OneBotClient(self)
         self.bot = QQBot(self)
         self.qzone = QzoneService(self)
@@ -296,6 +298,7 @@ class NekoQQPlugin(NekoPluginBase):
                 "recent": self.sqlite.recent_mail(6),
             },
             "report": self.report.status(),
+            "reply_quota": self.reply_quota.status(),
             "snowluma": await self.snowluma.status(),
             "data_dir": str(self.data_dir),
             "started": self._started,
@@ -1171,8 +1174,9 @@ class NekoQQPlugin(NekoPluginBase):
     )
     async def debug_image_resolve(self, text: str, **_):
         try:
-            prompt, preset = self.image.resolve_prompt(str(text or ""))
-            return Ok({"preset": preset, "prompt": prompt})
+            detail = self.image.resolve_prompt_detailed(str(text or ""))
+            return Ok({"preset": detail.get("preset", ""), "prompt": detail.get("prompt", ""),
+                       "omitted": detail.get("omitted", []), "kept": detail.get("kept", [])})
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"解析失败: {exc}"))
 
@@ -1217,10 +1221,39 @@ class NekoQQPlugin(NekoPluginBase):
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"试画失败: {exc}"))
 
-    @plugin_entry(id="image_reset_quota", name="重置生图额度", description="把四个时间窗的生图计数清零（不删除图片）。", timeout=30.0)
-    async def image_reset_quota(self, **_):
+    @plugin_entry(
+        id="image_reset_quota",
+        name="重置生图额度",
+        description="重置生图计数：传 window 只清对应时间窗（ten_minutes/five_hours/day/week），不传清全部。",
+        input_schema={
+            "type": "object",
+            "properties": {"window": {"type": "string", "default": ""}},
+        },
+        timeout=30.0,
+    )
+    async def image_reset_quota(self, window: str = "", **_):
         try:
-            return Ok(self.image.reset_quota())
+            return Ok(self.image.reset_quota(str(window or "")))
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"重置失败: {exc}"))
+
+    @plugin_entry(id="reply_quota_status", name="查看回复额度", description="查看 10 分钟 / 1 小时 / 5 小时 / 1 天的回复条数额度。", timeout=30.0)
+    async def reply_quota_status(self, **_):
+        return Ok(self.reply_quota.status())
+
+    @plugin_entry(
+        id="reply_reset_quota",
+        name="重置回复额度",
+        description="传 window 只清对应时间窗（ten_minutes/hour/five_hours/day），不传清全部。",
+        input_schema={
+            "type": "object",
+            "properties": {"window": {"type": "string", "default": ""}},
+        },
+        timeout=30.0,
+    )
+    async def reply_reset_quota(self, window: str = "", **_):
+        try:
+            return Ok(self.reply_quota.reset(str(window or "")))
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"重置失败: {exc}"))
 

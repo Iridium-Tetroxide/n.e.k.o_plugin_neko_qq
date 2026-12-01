@@ -257,3 +257,8 @@ pre.log {
 .modal-card { width: min(460px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; box-shadow: 0 24px 80px rgba(0,0,0,.45); }
 .modal-card p { margin: 0 0 16px; line-height: 1.7; white-space: pre-wrap; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
+
+.quota-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.quota-row { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+.quota-row b { color: var(--text); font-weight: 600; }
+.quota-row .btn { margin-left: auto; }
