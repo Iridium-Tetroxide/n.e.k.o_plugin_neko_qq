@@ -67,6 +67,8 @@ DEFAULTS: Dict[str, Any] = {
     "report": {
         "enabled": False,
         "keywords": [],
+        "groups": [],
+        "privates": [],
         "delay_sec": 300,
         "channel": "private",
         "email": "",

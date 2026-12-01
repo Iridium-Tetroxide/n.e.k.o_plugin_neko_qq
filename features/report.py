@@ -78,6 +78,8 @@ class ReportService:
         return {
             "enabled": bool(cfg.get("report.enabled", False)),
             "keywords": cfg.string_list("report.keywords"),
+            "groups": cfg.string_list("report.groups"),
+            "privates": cfg.string_list("report.privates"),
             "delay_sec": int(cfg.get("report.delay_sec", 300) or 300),
             "channel": str(cfg.get("report.channel", "private") or "private"),
             "email": self._email_target(),
@@ -100,6 +102,10 @@ class ReportService:
         message_id: Any = None,
     ) -> None:
         if self._closed or not self.plugin.cfg.get("report.enabled", False):
+            return
+        watch_path = "report.groups" if chat_type == "group" else "report.privates"
+        watched = {str(item).strip() for item in self.plugin.cfg.string_list(watch_path) if str(item).strip()}
+        if watched and str(chat_id) not in watched:
             return
         hit = self._keyword_hit(text)
         if not hit:

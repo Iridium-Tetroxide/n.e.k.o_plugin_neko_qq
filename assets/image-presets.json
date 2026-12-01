@@ -2,47 +2,78 @@
   "presets": [
     {
       "name": "GPT（白龙前辈）",
-      "aliases": ["GPT", "白龙前辈","你自己"],
+      "aliases": [
+        "GPT",
+        "白龙前辈",
+        "你自己"
+      ],
       "appearance": "white dragon girl, long wavy white hair, pale purple eyes, white curved dragon horns, elf ears, dragon tail, small bat-like dragon wings, white cheongsam style long gown, ruffled shawl sleeves, chinese knot ornaments, tassel chains, white high heels, soft pale color, anime style"
     },
     {
       "name": "Claude（橙发文学大小姐）",
-      "aliases": ["Claude", "橙发文学大小姐"],
-      "appearance": "long orange hair, brown/golden eyes, sunflower hair ornaments, black bow, cream white vintage long dress, ruffled collar, puffy long sleeves, black wide waist sash, orange layered overskirt, gold embroidery, tassels, white lace-up high heels, sunflower pattern, elegant anime style"
+      "aliases": [
+        "Claude",
+        "橙发文学大小姐"
+      ],
+      "appearance": "long orange hair, brown/golden eyes, artificial sunflower hair ornament, fabric flower hair clip, black satin bow, hanging tassel and bead pendants, decorative hair accessory, non-real flower, orange-gold flower decoration, cream white vintage long dress, ruffled collar, puffy long sleeves, black wide waist sash, orange layered overskirt, gold embroidery, tassels, white lace-up high heels, sunflower pattern, elegant anime style"
     },
     {
       "name": "Gemini（多模态魔法少女）",
-      "aliases": ["Gemini", "多模态魔法少女"],
+      "aliases": [
+        "Gemini",
+        "多模态魔法少女"
+      ],
       "appearance": "cat girl, heterochromia, pink eye and yellow eye, long gradient blue to purple hair, ahoge, cat ears, cat tail, star hair ornaments, star accessories, dark blue and purple cropped top, detached wide sleeves, short layered frilled skirt, gold trim, star chains, thigh strap, white loose leg warmers, dark blue platform shoes, anime style"
     },
     {
       "name": "Grok",
-      "aliases": ["Grok"],
+      "aliases": [
+        "Grok"
+      ],
       "appearance": "blonde long twin tails, bright blue eyes, pointy elf ears, small bat wings on hair, tiny crown, black big hair bows, open mouth, fangs, happy smile, black gothic off-shoulder long dress, gold embroidery, gold trim, red inner lining, white frilled cuffs, black bow tie, gold chains and ring ornaments, thigh strap, black pantyhose, black high heel shoes, holding a huge ornate black and gold battle axe, halberd axe, anime style, clean line art, soft cel shading, sharp outline, vampire girl, noble demon princes"
     },
     {
       "name": "DeepSeek / DS（蓝发鲸鱼娘）",
-      "aliases": ["DeepSeek", "DS", "蓝发鲸鱼娘","大肥鱼","蓝色大肥鱼"],
+      "aliases": [
+        "DeepSeek",
+        "DS",
+        "蓝发鲸鱼娘",
+        "大肥鱼",
+        "蓝色大肥鱼"
+      ],
       "appearance": "whale girl, long gradient blue hair, ahoge, whale fin ears, blue eyes, white maid headdress, dark navy long maid dress, white frilled apron with small whale print, black bow tie, puffed long sleeves, frilled cuffs, layered skirt with gold embroidery and small bows, white ruffled underskirt, white thighhighs, dark blue mary jane shoes, whale tail, anime style, soft coloring"
     },
     {
       "name": "Kimi（失联月球少女）",
-      "aliases": ["Kimi", "失联月球少女"],
+      "aliases": [
+        "Kimi",
+        "失联月球少女"
+      ],
       "appearance": "long wavy silver-white hair with light blue highlights, pale purple eyes, maid headdress, dark navy star-music note printed cloak, white ruffled blouse, corset waist, long asymmetrical frilled skirt, musical note decorations, moon hair ornament, K letter accessories, white pantyhose, black mary jane heels"
     },
     {
       "name": "Mistral（片场小导演）",
-      "aliases": ["Mistral", "片场小导演"],
+      "aliases": [
+        "Mistral",
+        "片场小导演"
+      ],
       "appearance": "short wavy orange hair, orange eyes, white reporter cap with pink bow, white loose coat, striped shirt, brown plaid wrap skirt, pink belt, lanyard id card, crossbody bag, white socks, pink-white sneakers, casual media style"
     },
     {
       "name": "GLM（黑长直狐娘）",
-      "aliases": ["GLM", "黑长直狐娘", "噶啦吗"],
+      "aliases": [
+        "GLM",
+        "黑长直狐娘",
+        "噶啦吗"
+      ],
       "appearance": "very long straight black hair, grey eyes, white frilled maid headband, black-white long lolita dress, blue accents, Z letter ornaments, bow with Z logo, chain accessories, tassels, geometric pattern print, white lace-up boots, anime style"
     },
     {
       "name": "千问",
-      "aliases": ["Qwen", "千问"],
+      "aliases": [
+        "Qwen",
+        "千问"
+      ],
       "appearance": "long gradient blue hair, braid, purple eyes, dark blue vintage chinese hat with ornaments, white qipao top, dark blue embroidered cloak with gold patterns, layered blue-white long skirt, tassel decorations, white gloves, dark blue high heels, cloud pattern, chinese style lolita"
     }
   ]

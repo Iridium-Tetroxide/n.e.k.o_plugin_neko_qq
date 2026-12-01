@@ -278,11 +278,13 @@
       <section class="tab" id="tab-report">
         <div class="card">
           <h3>汇报</h3>
-          <p class="hint">监听 bot 能看到的群聊和私聊。消息里出现汇报关键词时开始计时，默认 300 秒内没有再次触发就发送汇总；如果又触发了，会从第一次触发到第二次触发之间的消息一起整理，等待时间重新计算。</p>
+          <p class="hint">监听 bot 能看到、且下面指定范围内的群聊和私聊（留空 = 全部允许的会话）。消息里出现汇报关键词时开始计时，默认 300 秒内没有再次触发就发送汇总；如果又触发了，会从第一次触发到最后一次触发之间的消息一起整理，等待时间重新计算。</p>
           <label class="switch"><input type="checkbox" data-path="report.enabled"><span class="track"></span><b>启用汇报</b></label>
           <div class="grid two" style="margin-top:12px">
             <label class="field"><span>汇报关键词（参考）</span><textarea data-path="report.keywords" data-type="list" rows="4" placeholder="一行一个，例如：记一下、待办、汇报、总结"></textarea><small>只作为触发和整理方向的参考，具体哪些内容值得汇报由模型判断。</small></label>
             <label class="field"><span>等待时间（秒）</span><input type="number" min="10" max="3600" data-path="report.delay_sec"><small>最后一次触发后等待这么久再汇报；期间再次触发会重新计时。</small></label>
+            <label class="field"><span>监听的群号</span><textarea data-path="report.groups" data-type="list" rows="3" placeholder="一行一个群号；留空 = 所有允许的群"></textarea><small>只有这些群里出现关键词才会触发汇报。</small></label>
+            <label class="field"><span>监听的 QQ 号（私聊）</span><textarea data-path="report.privates" data-type="list" rows="3" placeholder="一行一个 QQ 号；留空 = 所有允许的私聊"></textarea><small>只有这些 QQ 私聊里出现关键词才会触发汇报。</small></label>
             <label class="field"><span>收件方式</span>
               <select data-path="report.channel">
                 <option value="private">QQ 私聊</option>
