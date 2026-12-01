@@ -19,4 +19,4 @@ jobs:
     with:
       plugin-id: neko_qq
       neko-repository: Project-N-E-K-O/N.E.K.O
-      neko-ref: main
+      neko-ref: 68bd0a7f32772aa819f6bb3c6efad3bd37135113
