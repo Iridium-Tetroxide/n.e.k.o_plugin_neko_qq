@@ -831,6 +831,35 @@ class NekoQQPlugin(NekoPluginBase):
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"解析失败: {exc}"))
 
+    @plugin_entry(
+        id="debug_prompt",
+        name="调试提示词",
+        description="返回某个会话/说话人当前会收到的系统提示词，用来检查好感阶段规则是否生效。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "chat_type": {"type": "string", "enum": ["group", "private"], "default": "private"},
+                "chat_id": {"type": "string", "default": ""},
+                "qq": {"type": "string", "default": ""},
+            },
+        },
+        metadata={"agent_hidden": True},
+        timeout=30.0,
+    )
+    async def debug_prompt(self, chat_type: str = "private", chat_id: str = "", qq: str = "", **_):
+        try:
+            prompt = self.persona.system_prompt(chat_type, chat_id, qq or None)
+            return Ok(
+                {
+                    "prompt": prompt,
+                    "favor": self.favor.get(qq) if qq else None,
+                    "band": self.favor.band(qq) if qq else None,
+                    "stage_block": self.favor.stage_block(qq) if qq else "",
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取失败: {exc}"))
+
     # -- qzone -------------------------------------------------------------
     @plugin_entry(id="qzone_status", name="QQ空间状态", description="查看QQ空间 cookie、今日发布数与下次时间。", timeout=60.0)
     async def qzone_status(self, **_):

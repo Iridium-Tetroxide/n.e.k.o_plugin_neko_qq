@@ -106,6 +106,9 @@ class PersonaService:
             blocks.append(mood)
         if speaker_qq:
             blocks.append(self.plugin.favor.tone(speaker_qq))
+            stage = self.plugin.favor.stage_block(speaker_qq)
+            if stage:
+                blocks.append(stage)
         blocks.extend(self.plugin.memory.prompt_blocks(chat_type, chat_id, speaker_qq))
         if chat_type == "group":
             blocks.append(
@@ -199,6 +202,9 @@ class PersonaService:
             blocks.append(mood)
         if speaker_qq:
             blocks.append(self.plugin.favor.tone(speaker_qq))
+            stage = self.plugin.favor.stage_block(speaker_qq)
+            if stage:
+                blocks.append(stage)
         blocks.extend(self.plugin.memory.prompt_blocks("private", speaker_qq or email, speaker_qq or None))
         blocks.append(
             "【场景】你正在用 QQ 邮箱回复一封电子邮件。这是邮件，不是即时聊天；对方看不到 QQ 里的上下文。"

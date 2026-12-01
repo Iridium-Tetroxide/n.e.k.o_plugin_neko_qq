@@ -1026,6 +1026,25 @@
     }
   }
 
+  async function actFavorStageSave() {
+    const el = $('#favor-stage-rules');
+    if (!el) return;
+    draft.favor = draft.favor || {};
+    draft.favor.stage_rules = el.value;
+    await saveConfig();
+  }
+
+  async function actFavorStageReset() {
+    const def = (S && S.defaults && S.defaults.favor && S.defaults.favor.stage_rules) || '';
+    if (!def) { toast('没有可用的默认文案', 'err'); return; }
+    if (!await askConfirm('把各阶段相处要求恢复成默认文案并立即保存？')) return;
+    const el = $('#favor-stage-rules');
+    if (el) el.value = def;
+    draft.favor = draft.favor || {};
+    draft.favor.stage_rules = def;
+    await saveConfig();
+  }
+
   async function actMemWindow() {
     const chatType = $('#mem-chat-type').value;
     const chatId = $('#mem-chat-id').value.trim();
@@ -1682,6 +1701,8 @@
         'import-host': actImportHost,
         'mood-set': actMoodSet,
         'favor-add': actFavorAdd,
+        'favor-stage-save': actFavorStageSave,
+        'favor-stage-reset': actFavorStageReset,
         'favor-save': () => actFavorSave(button),
         'favors-refresh': () => loadState(true),
         'mem-window': actMemWindow,

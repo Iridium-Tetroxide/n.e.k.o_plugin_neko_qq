@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>N.E.K.O. QQ 助手 · 设置</title>
-<link rel="stylesheet" href="./style.css?v=10">
+<link rel="stylesheet" href="./style.css?v=11">
 </head>
 <body>
 <div id="app">
@@ -506,6 +506,15 @@
             <label class="field"><span>每天每方向上限</span><input type="number" data-path="favor.daily_limit"></label>
           </div>
           <p class="hint" style="margin-top:10px">每天上限：30 表示今天最多 +30、最多 -30；0 = 不限，-1 = 今天完全不变。手动在列表里改数字不受这个限制。</p>
+          <div class="stage-editor">
+            <h4 style="margin:16px 0 6px">各阶段的相处要求</h4>
+            <p class="hint">下面这段会原样放进模型提示词，用来规定每个好感阶段能接受什么、越界怎么反应。可以直接改，改完点「保存这段要求」；点「恢复默认」会换回内置文案并立即保存。</p>
+            <textarea id="favor-stage-rules" data-path="favor.stage_rules" rows="11" spellcheck="false"></textarea>
+            <div class="row" style="margin-top:10px">
+              <button class="btn" data-act="favor-stage-save">保存这段要求</button>
+              <button class="btn" data-act="favor-stage-reset">恢复默认</button>
+            </div>
+          </div>
         </div>
 
         <div class="card">
@@ -744,6 +753,6 @@
     </div>
   </div>
 </div>
-<script src="./app.js?v=10"></script>
+<script src="./app.js?v=11"></script>
 </body>
 </html>

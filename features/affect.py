@@ -332,6 +332,19 @@ class FavorService:
         }[band]
         return f"【对当前说话人的好感度】{value:.0f}（{band}）。{guidance}{self.budget_note(qq)}"
 
+    def stage_block(self, qq: Any) -> str:
+        rules = str(self.plugin.cfg.get("favor.stage_rules", "") or "").strip()
+        if not rules:
+            return ""
+        value = self.get(qq)
+        label = self.band(qq)
+        return (
+            f"【当前好感阶段】{label}（{value:.1f}/100）\n"
+            f"【各阶段相处规则】\n{rules}\n"
+            "【阶段优先】必须严格按当前阶段执行：阶段不允许的亲密举动（拥抱、贴贴、亲密称呼等）要拒绝，"
+            "对方强行越界时可以用 <favor> 扣分；阶段允许时才接受，也只有真实感到亲近时才加分。"
+        )
+
     def list(self, limit: int = 100) -> List[Dict[str, Any]]:
         rows = self.plugin.sqlite.list_favors(limit)
         for row in rows:
