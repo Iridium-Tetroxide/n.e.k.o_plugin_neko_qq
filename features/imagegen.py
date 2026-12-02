@@ -1,7 +1,7 @@
 """Image generation for the /生图 command.
 
 Uses an OpenAI-compatible ``/v1/images/generations`` endpoint (the old DSH
-bot used toolcode's ``gpt-image-2.5-sunburst``).  Quotas follow the four
+bot used toolcode's ``gpt-image-2.6-sunburst``).  Quotas follow the four
 windows of the old plugin: ten minutes, five hours, 24 hours and one week.
 """
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -233,20 +234,27 @@ class ImageService:
         """Resolve the image endpoint: custom base_url/key first, provider otherwise."""
         base_url = str(self._cfg("base_url", "") or "").strip()
         api_key = str(self._cfg("api_key", "") or "").strip()
-        model = str(self._cfg("model", "gpt-image-2.5-sunburst") or "gpt-image-2.5-sunburst").strip()
+        model = str(self._cfg("model", "gpt-image-2.6-sunburst") or "gpt-image-2.6-sunburst").strip()
+        proxy = str(
+            self._cfg("proxy", "")
+            or os.environ.get("HTTPS_PROXY")
+            or os.environ.get("https_proxy")
+            or ""
+        ).strip()
         if base_url:
             if not api_key:
                 provider = self._provider()
                 api_key = str(provider.get("api_key") or "")
             if not api_key:
                 raise ImageError("生图接口填了地址，但还没有 API Key")
-            return {"base_url": base_url, "api_key": api_key, "model": model, "custom": True}
+            return {"base_url": base_url, "api_key": api_key, "model": model, "custom": True, "proxy": proxy}
         provider = self._provider()
         return {
             "base_url": str(provider.get("base_url") or ""),
             "api_key": str(provider.get("api_key") or ""),
             "model": model,
             "custom": False,
+            "proxy": proxy,
         }
 
     @staticmethod
@@ -362,6 +370,7 @@ class ImageService:
                 json=body,
                 headers={"Authorization": f"Bearer {target['api_key']}", "Content-Type": "application/json"},
                 timeout=aiohttp.ClientTimeout(total=timeout),
+                proxy=target.get("proxy") or None,
             ) as resp:
                 raw = await resp.read()
                 if resp.status != 200:

@@ -376,13 +376,14 @@
       <section class="tab" id="tab-image">
         <div class="card">
           <h3>生图（/生图 指令）</h3>
-          <p class="hint">在允许的私聊或群里发送 <code>/生图 描述</code>。走 OpenAI 兼容的 <code>/v1/images/generations</code>，默认模型 gpt-image-2.5-sunburst。额度四个时间窗，0 = 不限，-1 = 暂停。</p>
+          <p class="hint">在允许的私聊或群里发送 <code>/生图 描述</code>。走 OpenAI 兼容的 <code>/v1/images/generations</code>，默认模型 gpt-image-2.6-sunburst。额度四个时间窗，0 = 不限，-1 = 暂停。</p>
           <div class="grid">
             <label class="switch"><input type="checkbox" data-path="image.enabled"><span class="track"></span><b>启用生图</b></label>
             <label class="field"><span>图像提供方（留空跟随全局）</span><select id="image-provider" data-path="image.provider_id"></select></label>
             <label class="field"><span>接口地址（留空用提供方）</span><input type="text" data-path="image.base_url" placeholder="https://example.com/v1"></label>
             <label class="field"><span>API Key（留空沿用提供方）</span><input type="password" data-path="image.api_key" data-secret="1" placeholder="已保存（留空不修改）"></label>
-            <label class="field"><span>模型</span><input type="text" data-path="image.model" placeholder="gpt-image-2.5-sunburst"></label>
+            <label class="field"><span>代理（可选，如 http://127.0.0.1:7897）</span><input type="text" data-path="image.proxy" placeholder="留空直连"></label>
+            <label class="field"><span>模型</span><input type="text" data-path="image.model" placeholder="gpt-image-2.6-sunburst"></label>
             <label class="field"><span>尺寸</span><input type="text" data-path="image.size" placeholder="1024x1024"></label>
             <label class="field"><span>10 分钟额度</span><input type="number" data-path="image.quota_ten_minutes"></label>
             <label class="field"><span>5 小时额度</span><input type="number" data-path="image.quota_five_hours"></label>
