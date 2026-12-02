@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>N.E.K.O. QQ 助手 · 设置</title>
-<link rel="stylesheet" href="./style.css?v=11">
+<link rel="stylesheet" href="./style.css?v=12">
 </head>
 <body>
 <div id="app">
@@ -390,6 +390,14 @@
             <label class="field"><span>24 小时额度</span><input type="number" data-path="image.quota_day"></label>
             <label class="field"><span>7 天额度</span><input type="number" data-path="image.quota_week"></label>
           </div>
+          <h4 style="margin:16px 0 8px">生图权限（独立于聊天回复）</h4>
+          <div class="grid">
+            <label class="switch"><input type="checkbox" data-path="image.allow_all_private"><span class="track"></span><b>允许所有私聊</b></label>
+            <label class="switch"><input type="checkbox" data-path="image.allow_all_groups"><span class="track"></span><b>允许所有群聊</b></label>
+            <label class="field"><span>允许的私聊 QQ</span><textarea data-path="image.allow_private" data-type="list" rows="3" placeholder="一行一个，或用逗号分隔"></textarea></label>
+            <label class="field"><span>允许的群号</span><textarea data-path="image.allow_groups" data-type="list" rows="3" placeholder="一行一个，或用逗号分隔"></textarea></label>
+          </div>
+          <p class="hint">主人始终允许。关闭「允许所有」后，只有列表中的私聊/群能使用 /生图；未获授权时 bot 不回复也不消耗生图额度。</p>
           <div class="row" style="margin-top:10px">
             <input id="image-test-prompt" type="text" placeholder="试画描述，例如 白龙娘在雨里散步" style="flex:1;min-width:240px">
             <button class="btn" data-act="image-test">试画一张（消耗额度）</button>
@@ -766,6 +774,6 @@
     </div>
   </div>
 </div>
-<script src="./app.js?v=11"></script>
+<script src="./app.js?v=12"></script>
 </body>
 </html>

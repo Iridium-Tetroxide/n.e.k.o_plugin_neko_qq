@@ -140,6 +140,10 @@ DEFAULTS: Dict[str, Any] = {
     },
     "image": {
         "enabled": True,
+        "allow_all_private": True,
+        "allow_all_groups": True,
+        "allow_private": [],
+        "allow_groups": [],
         "provider_id": "",
         "base_url": "",
         "api_key": "",

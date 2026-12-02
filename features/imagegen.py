@@ -230,6 +230,20 @@ class ImageService:
             raise ImageError("这个提供方没有 API Key")
         return provider
 
+    def allowed(self, chat_type: str, chat_id: Any, qq: str = "") -> bool:
+        """Independent access list for /生图; the owner is always allowed."""
+        cfg = self.plugin.cfg
+        owner = str(cfg.get("access.owner_qq", "") or "")
+        if owner and str(qq) == owner:
+            return True
+        if str(chat_type) == "group":
+            if bool(self._cfg("allow_all_groups", True)):
+                return True
+            return str(chat_id) in {str(x) for x in cfg.string_list("image.allow_groups")}
+        if bool(self._cfg("allow_all_private", True)):
+            return True
+        return str(chat_id) in {str(x) for x in cfg.string_list("image.allow_private")}
+
     def _target(self) -> Dict[str, Any]:
         """Resolve the image endpoint: custom base_url/key first, provider otherwise."""
         base_url = str(self._cfg("base_url", "") or "").strip()

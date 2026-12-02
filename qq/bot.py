@@ -541,6 +541,11 @@ class QQBot:
         """Handle ``/生图 <prompt>`` without consuming a normal reply chance."""
         prompt = raw_text[3:].strip(" \t　:：") if raw_text.startswith("/生图") else raw_text[2:].strip(" \t　:：")
         self.plugin.memory.record(chat_type, chat_id, raw_text, qq=qq, name=name, role="user", message_id=message_id)
+        if not self.plugin.image.allowed(chat_type, chat_id, qq):
+            self.stats["dropped"] += 1
+            if self.plugin.logger:
+                self.plugin.logger.info("neko_qq: image access denied for %s:%s qq=%s", chat_type, chat_id, qq)
+            return
         if not prompt:
             await self._send_bubbles(
                 chat_type,
