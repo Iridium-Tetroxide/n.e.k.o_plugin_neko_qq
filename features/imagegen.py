@@ -39,6 +39,12 @@ _CLOTHING_WORDS = (
     "领口", "衣领", "袖子", "袖口", "裙摆", "下摆", "刺绣", "蕾丝", "褶皱",
     "荷叶边", "纽扣", "扣子", "腰带", "手套", "围巾", "披肩", "背心", "毛衣",
     "卫衣", "和服", "旗袍", "汉服", "花纹", "图案", "流苏",
+    "校园风", "校园", "水手服", "jk", "lolita", "洛丽塔", "女仆装", "泳装", "睡衣", "运动服", "哥特", "朋克",
+)
+# Head-mounted items stay even when a clothing instruction collides.
+_HEAD_WORDS = (
+    "hair", "head", "ornament", "ornaments", "clip", "clips", "crown", "tiara",
+    "headband", "发饰", "头饰", "发夹", "发簪", "发带", "发冠",
 )
 # Hair/head/body accessories are NOT clothing: even when a clothing instruction
 # collides with the preset, these details must stay.
@@ -148,12 +154,14 @@ class ImageService:
     @staticmethod
     def _clause_kind(clause: str) -> str:
         low = clause.lower()
-        if ImageService._match_words(low, _ACCESSORY_WORDS):
+        if ImageService._match_words(low, _HEAD_WORDS):
             return "other"
         if ImageService._match_words(low, _ACTION_WORDS):
             return "action"
         if ImageService._match_words(low, _CLOTHING_WORDS):
             return "clothing"
+        if ImageService._match_words(low, _ACCESSORY_WORDS):
+            return "other"
         return "other"
 
     def resolve_prompt_detailed(self, text: str) -> Dict[str, Any]:
