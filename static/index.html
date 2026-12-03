@@ -25,6 +25,7 @@
       <button data-tab="image"><span class="ico">✧</span><span>生图</span></button>
       <button data-tab="memory"><span class="ico">▤</span><span>记忆</span></button>
       <button data-tab="affect"><span class="ico">♡</span><span>心情与好感</span></button>
+      <button data-tab="dependency"><span class="ico">⚖</span><span>依赖度</span></button>
       <button data-tab="qzone"><span class="ico">☁</span><span>QQ 空间</span></button>
       <button data-tab="bili"><span class="ico">▷</span><span>B 站</span></button>
       <button data-tab="mail"><span class="ico">✜</span><span>QQ 邮箱</span></button>
@@ -548,6 +549,36 @@
             <button class="btn small" data-act="favors-refresh">刷新列表</button>
           </div>
           <div id="favors-rows"></div>
+        </div>
+      </section>
+
+      <!-- dependency -->
+      <section class="tab" id="tab-dependency">
+        <div class="card">
+          <h3>依赖度规则</h3>
+          <p class="hint">按 QQ 号记录，衡量对方是否把情绪支持和生活重心过度放在你身上。分数不设增长上限，每次增减由聊天模型根据聊天内容、联系频率、相处时长和记忆决定；单次最多增加/减少多少由下面限制。依赖度不能通过 QQ 查询，只能在这个页面看和改。</p>
+          <div class="grid">
+            <label class="switch"><input type="checkbox" data-path="dependency.enabled"><span class="track"></span><b>启用依赖度</b></label>
+            <label class="field"><span>单次最多增加</span><input type="number" min="0" data-path="dependency.max_step"></label>
+            <label class="field"><span>单次最多减少</span><input type="number" min="0" data-path="dependency.max_dec_step"></label>
+            <label class="field"><span>过度依赖阈值</span><input type="number" min="1" data-path="dependency.over_threshold"></label>
+            <label class="field"><span>严重依赖阈值</span><input type="number" min="2" data-path="dependency.severe_threshold"></label>
+            <label class="field"><span>汇报方式</span>
+              <select data-path="dependency.channel">
+                <option value="private">QQ 私聊主人</option>
+                <option value="email">邮件</option>
+                <option value="both">私聊 + 邮件</option>
+                <option value="random">随机二选一</option>
+              </select>
+            </label>
+          </div>
+          <p class="hint" style="margin-top:10px">达到过度依赖阈值时提醒主人一次；达到严重依赖阈值时发送警告，并在该用户下一次发消息时把“严重依赖”的提示注入系统词，让聊天模型在回复里劝对方多关注现实生活。分数只能上升，不会自然衰减。</p>
+        </div>
+
+        <div class="card">
+          <h3>依赖度列表</h3>
+          <p class="hint">按用户账号整理，点「记录」展开最近的依赖变化，一次最多展开 5 个用户；每个用户最多保留 40 条记录。</p>
+          <div id="dependencies-rows"></div>
         </div>
       </section>
 

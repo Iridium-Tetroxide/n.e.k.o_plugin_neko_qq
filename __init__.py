@@ -29,6 +29,7 @@ from .core.config import DEFAULTS, ConfigStore
 from .core.llm import LLMError, LLMHub
 from .core.store import Store
 from .features.affect import FavorService, MoodService, extract_favor_delta
+from .features.dependency import DependencyService, extract_dependency
 from .features.bili import BiliService
 from .features.imagegen import ImageError, ImageService
 from .features.mail import MailService
@@ -59,6 +60,7 @@ class NekoQQPlugin(NekoPluginBase):
         self.memory = MemoryService(self)
         self.mood = MoodService(self)
         self.favor = FavorService(self)
+        self.dependency = DependencyService(self)
         self.image = ImageService(self)
         self.reply_quota = ReplyQuotaService(self)
         self.onebot = OneBotClient(self)
@@ -276,6 +278,7 @@ class NekoQQPlugin(NekoPluginBase):
             },
             "mood": {"value": self.mood.get(), "label": self.mood.label(), "chatty": self.mood.chatty()},
             "favors": self.favor.list(80),
+            "dependencies": self.dependency.list(80),
             "memory": self.memory.stats(),
             "memory_compress": self.memory.compress_status(),
             "qzone": {
@@ -784,6 +787,66 @@ class NekoQQPlugin(NekoPluginBase):
             return Ok({"ok": True, "qq": str(qq), "value": result, "band": self.favor.band(str(qq))})
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"修改失败: {exc}"))
+
+    @plugin_entry(
+        id="favor_lock",
+        name="锁定好感度",
+        description="锁定/解锁某个 QQ 的好感度；锁定后 bot 不会再自动增减。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "qq": {"type": "string"},
+                "locked": {"type": "boolean", "default": True},
+            },
+            "required": ["qq"],
+        },
+        timeout=30.0,
+    )
+    async def favor_lock(self, qq: str, locked: bool = True, **_):
+        try:
+            state = self.favor.set_locked(str(qq), bool(locked))
+            return Ok({"ok": True, "qq": str(qq), "locked": state})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"锁定失败: {exc}"))
+
+    @plugin_entry(
+        id="dependency_set",
+        name="修改依赖度",
+        description="直接设置某个 QQ 的依赖度分数（仅插件界面使用）。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "qq": {"type": "string"},
+                "value": {"type": "number"},
+            },
+            "required": ["qq", "value"],
+        },
+        timeout=30.0,
+    )
+    async def dependency_set(self, qq: str, value: float, **_):
+        try:
+            score = self.dependency.set(str(qq), float(value))
+            over, severe = self.dependency.thresholds()
+            band = "严重依赖" if score >= severe else ("过度依赖" if score >= over else "正常")
+            return Ok({"ok": True, "qq": str(qq), "value": score, "band": band})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"设置失败: {exc}"))
+
+    @plugin_entry(
+        id="debug_dependency_parse",
+        name="调试依赖度标记",
+        description="解析一段文本里的 <dependency> 标记，返回剥离后的文本、变化值和理由。",
+        input_schema={
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+        },
+        metadata={"agent_hidden": True},
+        timeout=10.0,
+    )
+    async def debug_dependency_parse(self, text: str = "", **_):
+        cleaned, delta, reason = extract_dependency(str(text or ""))
+        return Ok({"cleaned": cleaned, "delta": delta, "reason": reason})
 
     @plugin_entry(
         id="debug_favor",

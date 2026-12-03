@@ -419,7 +419,7 @@
       return;
     }
     const table = document.createElement('table');
-    table.innerHTML = '<thead><tr><th>QQ</th><th>昵称</th><th>好感度</th><th>状态</th><th>今日变化</th><th>更新时间</th><th></th></tr></thead>';
+    table.innerHTML = '<thead><tr><th>QQ</th><th>昵称</th><th>好感度</th><th>锁定</th><th>状态</th><th>今日变化</th><th>更新时间</th><th></th></tr></thead>';
     const tbody = document.createElement('tbody');
     rows.forEach((row) => {
       const tr = document.createElement('tr');
@@ -431,11 +431,58 @@
         <td class="mono">${esc(row.qq)}</td>
         <td>${esc(row.name || '—')}</td>
         <td><input type="number" step="0.1" style="width:90px" value="${esc(value)}"></td>
+        <td><button class="btn small ${row.locked ? 'active' : ''}" data-act="favor-lock" data-qq="${esc(row.qq)}" data-locked="${row.locked ? '1' : '0'}">${row.locked ? '已锁定' : '锁定'}</button></td>
         <td>${esc(row.band || '')}</td>
         <td class="muted">${esc(dailyText)}</td>
         <td class="muted">${esc(fmtTime(row.updated))}</td>
         <td><button class="btn small" data-act="favor-save">保存</button></td>`;
       tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    box.innerHTML = '';
+    box.appendChild(table);
+  }
+
+  // ------------------------------------------------------------ dependency
+  let OPEN_DEP = [];
+
+  function renderDependencies() {
+    const box = $('#dependencies-rows');
+    if (!box) return;
+    const rows = (S && S.dependencies) || [];
+    if (!rows.length) {
+      box.innerHTML = '<div class="muted">还没有依赖度记录。等聊天模型给出第一段带理由的判断后，这里会出现。</div>';
+      return;
+    }
+    const table = document.createElement('table');
+    table.innerHTML = '<thead><tr><th>QQ</th><th>昵称</th><th>依赖度</th><th>判定</th><th>更新时间</th><th></th></tr></thead>';
+    const tbody = document.createElement('tbody');
+    rows.forEach((row) => {
+      const tr = document.createElement('tr');
+      const open = OPEN_DEP.includes(row.qq);
+      tr.innerHTML = `
+        <td class="mono">${esc(row.qq)}</td>
+        <td>${esc(row.name || '—')}</td>
+        <td><input type="number" min="0" step="1" style="width:90px" value="${esc(Math.round(Number(row.score) || 0))}"></td>
+        <td>${esc(row.band || '正常')}${row.pending ? ' · 待提醒' : ''}</td>
+        <td class="muted">${esc(fmtTime(row.updated))}</td>
+        <td>
+          <button class="btn small" data-act="dependency-save">保存</button>
+          <button class="btn small" data-act="dependency-entries" data-qq="${esc(row.qq)}">${open ? '收起' : '记录'}</button>
+        </td>`;
+      tbody.appendChild(tr);
+      if (open) {
+        const detail = document.createElement('tr');
+        const entries = (row.entries || []).slice(0, 40);
+        const lines = entries.length
+          ? entries.map((item) => `<div class="dep-entry"><span class="mono">${esc(fmtTime(item.ts))}</span>
+              <b>${item.delta > 0 ? '+' : ''}${esc(item.delta)}</b>
+              <span>${esc(item.reason || '未说明理由')}</span>
+              <span class="muted">${esc(item.chat_type === 'group' ? '群 ' + item.chat_id : '私聊 ' + item.chat_id)}</span></div>`).join('')
+          : '<div class="muted">暂时没有记录。</div>';
+        detail.innerHTML = `<td colspan="6" class="dep-detail">${lines}</td>`;
+        tbody.appendChild(detail);
+      }
     });
     table.appendChild(tbody);
     box.innerHTML = '';
@@ -891,6 +938,7 @@
       renderPolicies();
       renderStatus();
       renderFavors();
+      renderDependencies();
       setSaveStatus('已加载 ' + new Date().toLocaleTimeString('zh-CN'));
       if (announce) toast('状态已刷新', 'ok');
     } catch (err) {
@@ -950,6 +998,7 @@
       renderOverrides();
       renderPolicies();
       renderFavors();
+      renderDependencies();
       renderStatus();
       setSaveStatus('已恢复默认');
       toast('已恢复默认设置', 'ok');
@@ -1622,6 +1671,42 @@
     }
   }
 
+  async function actFavorLock(button) {
+    const qq = button.dataset.qq;
+    const locked = button.dataset.locked !== '1';
+    try {
+      await runEntry('favor_lock', { qq: qq, locked: locked }, 30000);
+      toast(locked ? '已锁定 ' + qq : '已解锁 ' + qq, 'ok');
+      await loadState(false);
+    } catch (err) {
+      toast('操作失败：' + err.message, 'err');
+    }
+  }
+
+  async function actDependencySave(button) {
+    const row = button.closest('tr');
+    const qq = row.querySelector('.mono').textContent.trim();
+    const value = asNumber(row.querySelector('input').value, 0);
+    try {
+      await runEntry('dependency_set', { qq: qq, value: value }, 30000);
+      toast('已保存 ' + qq, 'ok');
+      await loadState(false);
+    } catch (err) {
+      toast('保存失败：' + err.message, 'err');
+    }
+  }
+
+  function actDependencyEntries(button) {
+    const qq = button.dataset.qq;
+    if (OPEN_DEP.includes(qq)) {
+      OPEN_DEP = OPEN_DEP.filter((item) => item !== qq);
+    } else {
+      OPEN_DEP.push(qq);
+      if (OPEN_DEP.length > 5) OPEN_DEP = OPEN_DEP.slice(-5);
+    }
+    renderDependencies();
+  }
+
   // ------------------------------------------------------------- bindings
   const TITLES = {
     overview: ['概览', '一眼看清连接、心情与今天的活动'],
@@ -1731,6 +1816,9 @@
         'favor-stage-save': actFavorStageSave,
         'favor-stage-reset': actFavorStageReset,
         'favor-save': () => actFavorSave(button),
+      'favor-lock': () => actFavorLock(button),
+      'dependency-save': () => actDependencySave(button),
+      'dependency-entries': () => actDependencyEntries(button),
         'favors-refresh': () => loadState(true),
         'mem-window': actMemWindow,
         'mem-toggle': toggleMemBody,

@@ -262,3 +262,7 @@ pre.log {
 .quota-row { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
 .quota-row b { color: var(--text); font-weight: 600; }
 .quota-row .btn { margin-left: auto; }
+.dep-detail { background: rgba(255, 246, 228, .5); padding: 10px 14px !important; }
+.dep-entry { display: flex; gap: 12px; align-items: baseline; padding: 5px 0; border-bottom: 1px dashed rgba(90, 50, 30, .12); font-size: 12px; }
+.dep-entry:last-child { border-bottom: 0; }
+.dep-entry b { min-width: 42px; text-align: right; color: #a8501f; }

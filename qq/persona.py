@@ -136,6 +136,20 @@ class PersonaService:
                 "8. 只有确实让你开心、被关心或被冒犯时才加减；不要每句话都加分。"
                 "好感越高，同样的话能带来的提升越少；每天的好感变化有上限，请珍惜额度。"
             )
+        if speaker_qq and cfg.get("dependency.enabled", True):
+            max_dep = int(cfg.get("dependency.max_step", 5) or 5)
+            max_dec = int(cfg.get("dependency.max_dec_step", 5) or 5)
+            rules += (
+                "\n9. 每次正常回复的最后，再另起一行写依赖标记，格式必须逐字为半角 "
+                "<dependency>+1:简短理由</dependency>（数字是这次依赖度变化，"
+                f"范围 -{max_dec} 到 +{max_dep}，0 表示不变；变化不为 0 时必须用一句中文说明理由，"
+                "0 可以省略理由）。只根据聊天内容、联系频率、相处时长和记忆判断对方是否在把"
+                "情绪支持、生活决定和陪伴需求过度寄托在你身上；普通聊天、单纯喜欢和你说话不要加分。"
+                "这一行会被插件读取并隐藏，不会发给对方。"
+            )
+        pending = self.plugin.dependency.pending_note(speaker_qq) if speaker_qq else ""
+        if pending:
+            blocks.append(pending)
         blocks.append(rules)
         return "\n\n".join(b for b in blocks if b)
 

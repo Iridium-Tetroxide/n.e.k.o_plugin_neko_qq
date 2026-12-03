@@ -18,6 +18,7 @@ from ..core.util import (
     strip_marker,
 )
 from ..features.affect import extract_favor_delta
+from ..features.dependency import extract_dependency
 from ..features.imagegen import ImageError
 
 
@@ -31,6 +32,7 @@ class QQBot:
         self._simulating = False
         self.last_reply = ""
         self.last_favor_delta: Optional[float] = None
+        self.last_dependency_delta: Optional[float] = None
         self.last_error = ""
         self.stats = {"received": 0, "replied": 0, "silent": 0, "dropped": 0, "errors": 0}
 
@@ -111,6 +113,7 @@ class QQBot:
         before = dict(self.stats)
         self.last_reply = ""
         self.last_favor_delta = None
+        self.last_dependency_delta = None
         self._simulating = True
         try:
             await self._handle(event)
@@ -442,7 +445,9 @@ class QQBot:
         marker = str(cfg.get("reply.no_reply_marker", "[…]") or "[…]")
         self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id, media=images)
         cleaned, favor_delta = extract_favor_delta(answer)
+        cleaned, dependency_delta, dependency_reason = extract_dependency(cleaned)
         self.last_favor_delta = favor_delta
+        self.last_dependency_delta = dependency_delta
         if looks_like_silence(cleaned, marker):
             self.stats["silent"] += 1
             if self.plugin.logger:
@@ -485,6 +490,28 @@ class QQBot:
             except Exception as exc:  # noqa: BLE001 - favor must never break replies
                 if self.plugin.logger:
                     self.plugin.logger.warning("neko_qq: favor update failed: %s", exc)
+        if dependency_delta is not None:
+            try:
+                dep = await self.plugin.dependency.observe(
+                    qq,
+                    name,
+                    dependency_delta,
+                    dependency_reason,
+                    chat_type,
+                    chat_id,
+                )
+                self.plugin.dependency.clear_pending(qq)
+                if self.plugin.logger:
+                    self.plugin.logger.info(
+                        "neko_qq: dependency %s %s -> %s (%s)",
+                        qq,
+                        dep.get("before"),
+                        dep.get("after"),
+                        dep.get("reason"),
+                    )
+            except Exception as exc:  # noqa: BLE001 - dependency must never break replies
+                if self.plugin.logger:
+                    self.plugin.logger.warning("neko_qq: dependency update failed: %s", exc)
         self.plugin.mood.observe(text, 0.8)
         self.plugin.memory.wake(chat_type, chat_id)
         for bubble, mid in zip(bubbles, sent):

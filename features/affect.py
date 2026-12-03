@@ -190,6 +190,23 @@ class FavorService:
     def add(self, qq: Any, delta: float) -> float:
         return self.set(qq, self.get(qq) + float(delta))
 
+    def locks(self) -> Dict[str, bool]:
+        raw = self.plugin.sqlite.get_kv("favor_locks", {})
+        return raw if isinstance(raw, dict) else {}
+
+    def is_locked(self, qq: Any) -> bool:
+        if not qq:
+            return False
+        return bool(self.locks().get(str(qq)))
+
+    def set_locked(self, qq: Any, locked: bool) -> bool:
+        if not qq:
+            return False
+        data = self.locks()
+        data[str(qq)] = bool(locked)
+        self.plugin.sqlite.set_kv("favor_locks", data)
+        return bool(locked)
+
     # -- bot-driven changes ------------------------------------------------
     def _max_step(self) -> float:
         try:
@@ -231,6 +248,9 @@ class FavorService:
             return result
         if not self.plugin.cfg.get("favor.bot_decides", True):
             result["reason"] = "manual"
+            return result
+        if self.is_locked(qq):
+            result["reason"] = "locked"
             return result
         try:
             step = float(raw_delta)
@@ -351,6 +371,7 @@ class FavorService:
             try:
                 row["band"] = self.band(row.get("qq"))
                 row["name"] = self.plugin.sqlite.latest_name(row.get("qq"))
+                row["locked"] = self.is_locked(row.get("qq"))
                 daily = self.daily_state(row.get("qq"))
                 row["daily_gain"] = round(float(daily.get("gain", 0.0)), 2)
                 row["daily_loss"] = round(float(daily.get("loss", 0.0)), 2)

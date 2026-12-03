@@ -138,6 +138,14 @@ DEFAULTS: Dict[str, Any] = {
             "【通用】好感变化仍由你用 <favor>N</favor> 决定，单次不超过上限；只有真实感受变化才写，且必须符合当前阶段。"
         ),
     },
+    "dependency": {
+        "enabled": True,
+        "max_step": 5,
+        "max_dec_step": 5,
+        "over_threshold": 100,
+        "severe_threshold": 300,
+        "channel": "private",
+    },
     "image": {
         "enabled": True,
         "allow_all_private": True,
