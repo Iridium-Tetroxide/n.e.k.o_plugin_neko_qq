@@ -359,6 +359,30 @@ class QQBot:
             self.stats["dropped"] += 1
             return
 
+        # 情感依赖倾向：确定性识别，直接计入依赖度并在对话里提醒一次。
+        if self.plugin.behavior.emotional_guard_enabled():
+            try:
+                emotional_hit = self.plugin.behavior.detect_emotional_dependence(gate_text)
+                if emotional_hit:
+                    await self.plugin.dependency.add_direct(
+                        qq,
+                        self.plugin.behavior.emotional_increment(),
+                        f"情感依赖倾向：{emotional_hit}",
+                        name,
+                        chat_type,
+                        chat_id,
+                    )
+                    if self.plugin.behavior.should_remind_emotional(qq):
+                        reminder = self.plugin.behavior.emotional_reminder_text()
+                        if is_group:
+                            await self.plugin.onebot.send_group(chat_id, reminder)
+                        else:
+                            await self.plugin.onebot.send_private(qq, reminder)
+                        self.plugin.behavior.mark_emotional_reminded(qq)
+            except Exception as exc:  # noqa: BLE001 - guard must never break replies
+                if self.plugin.logger:
+                    self.plugin.logger.warning("neko_qq: emotional guard failed: %s", exc)
+
         try:
             await self.plugin.report.observe(chat_type, chat_id, qq, name, gate_text, message_id=message_id)
         except Exception as exc:  # noqa: BLE001

@@ -77,6 +77,12 @@ DEFAULTS: Dict[str, Any] = {
                 "text": "严禁辱骂、人身攻击、歧视、威胁或诱导自伤。",
             },
             {
+                "id": "no_emotional_dependence",
+                "scope": "send",
+                "level": "never",
+                "text": "严禁情感依赖倾向：不迎合“只有你/永远陪着我/离不开你”式排他依赖，不承诺替代现实关系，不诱导对方只依赖你。",
+            },
+            {
                 "id": "tone",
                 "scope": "send",
                 "level": "avoid",
@@ -195,6 +201,12 @@ DEFAULTS: Dict[str, Any] = {
         "review": True,
         "max_rewrites": 2,
         "fallback_reply": "这个我不太方便回答，我们换个话题吧。",
+        "emotional_guard": {
+            "enabled": True,
+            "increment": 10,
+            "cooldown": 1800,
+            "reminder": "（小声提醒你：你好像有点太依赖我了。我可以陪你聊天，但别把我当成唯一的依靠，现实里的朋友、家人和生活更重要。）",
+        },
     },
     "blacklist": {
         "enabled": True,

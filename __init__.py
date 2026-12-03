@@ -343,6 +343,12 @@ class NekoQQPlugin(NekoPluginBase):
             old_url = str(self.cfg.get("bot.onebot_ws", "") or "")
             old_token = str(self.cfg.get("bot.token", "") or "")
             await self.cfg.replace(config)
+            rules = config.get("persona", {}).get("rules", []) if isinstance(config, dict) else []
+            has_emotional_rule = any(
+                isinstance(rule, dict) and str(rule.get("id") or "") == "no_emotional_dependence"
+                for rule in (rules or [])
+            )
+            self.cfg.set("behavior.emotional_rule_removed", not has_emotional_rule)
             self.qzone._cache = None
             new_url = str(self.cfg.get("bot.onebot_ws", "") or "")
             new_token = str(self.cfg.get("bot.token", "") or "")

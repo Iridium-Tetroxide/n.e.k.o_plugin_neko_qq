@@ -37,6 +37,37 @@ HARD_KEYWORDS = {
     "no_privacy_send": ("身份证号", "身份证照片", "银行卡号", "验证码", "家庭住址"),
 }
 
+# 情感依赖倾向的确定性识别（命中即计入依赖度并发提醒，不依赖模型判断）。
+EMOTIONAL_PATTERNS = (
+    "只有你",
+    "离不开你",
+    "别离开我",
+    "不要离开我",
+    "永远陪着我",
+    "一直陪着我",
+    "永远不要离开",
+    "你是我唯一",
+    "没有你我",
+    "不能没有你",
+    "我依赖你",
+    "你比真人",
+    "比现实的人好",
+    "不想和真人",
+    "只想和你",
+    "我只要你",
+)
+
+BUILTIN_EMOTIONAL_RULE = {
+    "id": "no_emotional_dependence",
+    "scope": "send",
+    "level": "never",
+    "text": "严禁情感依赖倾向：不迎合“只有你/永远陪着我/离不开你”式排他依赖，不承诺替代现实关系，不诱导对方只依赖你。",
+}
+DEFAULT_EMOTIONAL_REMINDER = (
+    "（小声提醒你：你好像有点太依赖我了。我可以陪你聊天，"
+    "但别把我当成唯一的依靠，现实里的朋友、家人和生活更重要。）"
+)
+
 
 def extract_blacklist(text: str) -> Tuple[str, str]:
     """Remove a hidden ``<blacklist>reason</blacklist>`` tag.
@@ -109,6 +140,10 @@ class BehaviorService:
                 rid = f"{rid}x"
             seen.add(rid)
             result.append({"id": rid, "scope": scope, "level": level, "text": text[:300]})
+        if not any(rule["id"] == BUILTIN_EMOTIONAL_RULE["id"] for rule in result):
+            removed = bool(self.plugin.cfg.get("behavior.emotional_rule_removed", False))
+            if not removed:
+                result.append(dict(BUILTIN_EMOTIONAL_RULE))
         return result
 
     def rules_by_scope(self, scope: str) -> List[Dict[str, str]]:
@@ -133,8 +168,56 @@ class BehaviorService:
         kept = [rule for rule in rules if rule["id"] != str(rule_id)]
         if len(kept) == len(rules):
             return False
+        if str(rule_id) == BUILTIN_EMOTIONAL_RULE["id"]:
+            self.plugin.cfg.set("behavior.emotional_rule_removed", True)
         self._save_rules(kept)
         return True
+
+    # -- emotional dependence guard ---------------------------------------
+    def emotional_guard(self) -> Dict[str, Any]:
+        raw = self.plugin.cfg.get("behavior.emotional_guard", {}) or {}
+        return raw if isinstance(raw, dict) else {}
+
+    def emotional_guard_enabled(self) -> bool:
+        raw = self.emotional_guard()
+        return bool(raw.get("enabled", True))
+
+    def emotional_increment(self) -> float:
+        try:
+            value = float(self.emotional_guard().get("increment", 10))
+        except (TypeError, ValueError):
+            value = 10.0
+        return max(0.0, value)
+
+    def detect_emotional_dependence(self, text: str) -> str:
+        compact = re.sub(r"\s+", "", text or "")
+        for pattern in EMOTIONAL_PATTERNS:
+            if pattern in compact:
+                return pattern
+        return ""
+
+    def emotional_reminder_text(self) -> str:
+        value = str(self.emotional_guard().get("reminder", "") or "").strip()
+        return value or DEFAULT_EMOTIONAL_REMINDER
+
+    def _reminder_key(self, qq: Any) -> str:
+        return f"emotional_reminder:{qq}"
+
+    def should_remind_emotional(self, qq: Any) -> bool:
+        try:
+            cooldown = float(self.emotional_guard().get("cooldown", 1800))
+        except (TypeError, ValueError):
+            cooldown = 1800.0
+        if cooldown <= 0:
+            return True
+        try:
+            last = float(self.plugin.sqlite.get_kv(self._reminder_key(qq), 0) or 0)
+        except (TypeError, ValueError):
+            last = 0.0
+        return (time.time() - last) >= cooldown
+
+    def mark_emotional_reminded(self, qq: Any) -> None:
+        self.plugin.sqlite.set_kv(self._reminder_key(qq), time.time())
 
     def _save_rules(self, rules: List[Dict[str, str]]) -> None:
         self.plugin.cfg.set("persona.rules", rules)

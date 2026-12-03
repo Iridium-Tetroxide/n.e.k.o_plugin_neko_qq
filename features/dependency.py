@@ -133,6 +133,52 @@ class DependencyService:
     def add(self, qq: Any, delta: float) -> float:
         return self.set(qq, self.get(qq) + float(delta))
 
+    async def add_direct(
+        self,
+        qq: Any,
+        amount: float,
+        reason: str,
+        name: str = "",
+        chat_type: str = "",
+        chat_id: Any = "",
+    ) -> Dict[str, Any]:
+        """Add an uncapped, plugin-decided increment (e.g. emotional dependence)."""
+        result: Dict[str, Any] = {"applied": 0.0, "before": self.get(qq), "after": self.get(qq), "reason": ""}
+        if not qq or not self.enabled():
+            result["reason"] = "disabled"
+            return result
+        try:
+            delta = max(0.0, float(amount))
+        except (TypeError, ValueError):
+            result["reason"] = "invalid"
+            return result
+        if delta < 0.01:
+            result["reason"] = "no-change"
+            return result
+        data = self._raw(qq)
+        before = float(data.get("score", 0.0))
+        after = before + delta
+        over, severe = self.thresholds()
+        data.update(
+            {
+                "score": round(after, 2),
+                "updated": time.time(),
+                "name": str(name or data.get("name", "")),
+            }
+        )
+        if before < severe <= after:
+            data["pending"] = True
+        elif after < severe:
+            data["pending"] = False
+        self._save(qq, data)
+        self._append_entry(qq, delta, str(reason or "情感依赖倾向"), chat_type, chat_id)
+        result.update({"applied": round(delta, 2), "before": before, "after": after, "reason": "ok"})
+        if before < over <= after < severe:
+            await self._notify_owner("reminder", qq, name, after, over)
+        elif before < severe <= after:
+            await self._notify_owner("warning", qq, name, after, severe)
+        return result
+
     # -- entries -----------------------------------------------------------
     def entries(self, qq: Any) -> List[Dict[str, Any]]:
         rows = self.plugin.sqlite.get_kv(f"dependency_log:{qq}", [])
