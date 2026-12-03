@@ -18,6 +18,7 @@ from ..core.util import (
     strip_marker,
 )
 from ..features.affect import extract_favor_delta
+from ..features.behavior import extract_blacklist
 from ..features.dependency import extract_dependency
 from ..features.imagegen import ImageError
 
@@ -34,7 +35,8 @@ class QQBot:
         self.last_favor_delta: Optional[float] = None
         self.last_dependency_delta: Optional[float] = None
         self.last_error = ""
-        self.stats = {"received": 0, "replied": 0, "silent": 0, "dropped": 0, "errors": 0}
+        self.last_behavior_review: Optional[Dict[str, Any]] = None
+        self.stats = {"received": 0, "replied": 0, "silent": 0, "dropped": 0, "blocked": 0, "errors": 0}
 
     # -- lifecycle ---------------------------------------------------------
     def start(self) -> None:
@@ -339,6 +341,16 @@ class QQBot:
 
         if not cfg.get("enabled", True):
             return
+        try:
+            self.plugin.behavior.remember_name(qq, name)
+        except Exception:  # noqa: BLE001 - naming is cosmetic
+            pass
+        if self.plugin.behavior.is_blocked(qq):
+            # 小黑屋：这个账号的消息在进入模型之前就被丢弃。
+            self.stats["blocked"] += 1
+            if self.plugin.logger:
+                self.plugin.logger.info("neko_qq: blocked message from %s (%s) in %s %s", name, qq, chat_type, chat_id)
+            return
         # Email binding codes are handled before the chat allow-list: the code itself
         # proves ownership, and the QQ may not be in the chat whitelist yet.
         if await self._handle_verify_code(chat_type, chat_id, qq, name, gate_text, parsed["at_me"], message_id):
@@ -446,16 +458,36 @@ class QQBot:
         self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id, media=images)
         cleaned, favor_delta = extract_favor_delta(answer)
         cleaned, dependency_delta, dependency_reason = extract_dependency(cleaned)
+        cleaned, blacklist_reason = extract_blacklist(cleaned)
         self.last_favor_delta = favor_delta
         self.last_dependency_delta = dependency_delta
         if looks_like_silence(cleaned, marker):
             self.stats["silent"] += 1
+            if blacklist_reason:
+                try:
+                    self.plugin.behavior.add_strike(qq, blacklist_reason, by="model", name=name)
+                except Exception as exc:  # noqa: BLE001 - blacklist must never break replies
+                    if self.plugin.logger:
+                        self.plugin.logger.warning("neko_qq: blacklist update failed: %s", exc)
             if self.plugin.logger:
                 self.plugin.logger.info("neko_qq: model chose silence for %s/%s", chat_type, chat_id)
             self.plugin.mood.observe(text, 0.3)
             return
 
         cleaned = strip_marker(cleaned, marker)
+        cleaned, favor_delta, dependency_delta, dependency_reason, blacklist_reason = await self._review_and_rewrite(
+            cleaned,
+            provider,
+            system,
+            marker,
+            favor_delta,
+            dependency_delta,
+            dependency_reason,
+            blacklist_reason,
+        )
+        if not cleaned:
+            self.stats["silent"] += 1
+            return
         bubbles = self._make_bubbles(cleaned)
         if not bubbles:
             self.stats["silent"] += 1
@@ -512,12 +544,90 @@ class QQBot:
             except Exception as exc:  # noqa: BLE001 - dependency must never break replies
                 if self.plugin.logger:
                     self.plugin.logger.warning("neko_qq: dependency update failed: %s", exc)
+        if blacklist_reason:
+            try:
+                strike = self.plugin.behavior.add_strike(qq, blacklist_reason, by="model", name=name)
+                if self.plugin.logger:
+                    self.plugin.logger.info(
+                        "neko_qq: blacklist strike %s -> %s/%s (%s)",
+                        qq,
+                        strike.get("count"),
+                        strike.get("threshold"),
+                        blacklist_reason,
+                    )
+            except Exception as exc:  # noqa: BLE001 - blacklist must never break replies
+                if self.plugin.logger:
+                    self.plugin.logger.warning("neko_qq: blacklist update failed: %s", exc)
         self.plugin.mood.observe(text, 0.8)
         self.plugin.memory.wake(chat_type, chat_id)
         for bubble, mid in zip(bubbles, sent):
             self.plugin.memory.record(chat_type, chat_id, bubble, qq="", name=self.plugin.persona.name(), role="assistant", message_id=mid)
             self._remember_sent(mid, chat_type, chat_id)
         self.plugin.memory.maybe_summarize(chat_type, chat_id)
+
+    async def _review_and_rewrite(
+        self,
+        text: str,
+        provider: Dict[str, Any],
+        system: str,
+        marker: str,
+        favor_delta: Optional[float],
+        dependency_delta: Optional[float],
+        dependency_reason: str,
+        blacklist_reason: str,
+    ) -> Tuple[str, Optional[float], Optional[float], str, str]:
+        """Check the draft against 发送前 rules and rewrite it when it fails."""
+        behavior = self.plugin.behavior
+        if not text.strip() or not behavior.review_enabled():
+            return text, favor_delta, dependency_delta, dependency_reason, blacklist_reason
+        hard_rules = [rule for rule in behavior.rules_by_scope("send") if rule["level"] in ("must", "never")]
+        if not hard_rules:
+            return text, favor_delta, dependency_delta, dependency_reason, blacklist_reason
+
+        attempts = behavior.max_rewrites()
+        for attempt in range(attempts + 1):
+            review = await behavior.review(text, provider)
+            self.last_behavior_review = review
+            if review.get("ok"):
+                return text, favor_delta, dependency_delta, dependency_reason, blacklist_reason
+            if attempt >= attempts:
+                break
+            if self.plugin.logger:
+                self.plugin.logger.info(
+                    "neko_qq: behavior review rejected draft (%s), rewriting attempt %s/%s",
+                    review.get("violations") or review.get("error"),
+                    attempt + 1,
+                    attempts,
+                )
+            try:
+                rewritten = await self.plugin.llm.complete(
+                    provider,
+                    system,
+                    [{"role": "user", "content": behavior.rewrite_instruction(text, review)}],
+                )
+            except Exception as exc:  # noqa: BLE001 - try the next attempt / fallback
+                if self.plugin.logger:
+                    self.plugin.logger.warning("neko_qq: behavior rewrite failed: %s", exc)
+                continue
+            rewritten_clean, new_favor = extract_favor_delta(rewritten)
+            rewritten_clean, new_dep, new_dep_reason = extract_dependency(rewritten_clean)
+            rewritten_clean, new_blacklist = extract_blacklist(rewritten_clean)
+            if new_favor is not None:
+                favor_delta = new_favor
+            if new_dep is not None:
+                dependency_delta = new_dep
+                dependency_reason = new_dep_reason
+            if new_blacklist:
+                blacklist_reason = new_blacklist
+            rewritten_clean = strip_marker(rewritten_clean, marker).strip()
+            if not rewritten_clean:
+                break
+            text = rewritten_clean
+
+        fallback = behavior.fallback_reply()
+        if self.plugin.logger:
+            self.plugin.logger.info("neko_qq: behavior review still failing, using %s", "fallback reply" if fallback else "silence")
+        return (fallback if fallback else ""), favor_delta, dependency_delta, dependency_reason, blacklist_reason
 
     async def _handle_verify_code(
         self,

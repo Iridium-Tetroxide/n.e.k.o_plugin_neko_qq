@@ -150,6 +150,15 @@ class PersonaService:
         pending = self.plugin.dependency.pending_note(speaker_qq) if speaker_qq else ""
         if pending:
             blocks.append(pending)
+        behavior_receive = self.plugin.behavior.receive_block()
+        if behavior_receive:
+            blocks.append(behavior_receive)
+        behavior_send = self.plugin.behavior.send_block()
+        if behavior_send:
+            blocks.append(behavior_send)
+        blacklist_block = self.plugin.behavior.blacklist_block()
+        if blacklist_block:
+            blocks.append(blacklist_block)
         blocks.append(rules)
         return "\n\n".join(b for b in blocks if b)
 

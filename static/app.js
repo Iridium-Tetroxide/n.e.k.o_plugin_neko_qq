@@ -443,6 +443,126 @@
     box.appendChild(table);
   }
 
+  // ------------------------------------------------------- behavior rules
+  const RULE_SCOPES = [['receive', '收到信息时'], ['send', '发送前']];
+  const RULE_LEVELS = [['must', '必须'], ['may', '可以'], ['avoid', '最好不要'], ['never', '严禁']];
+
+  function ruleRow(rule) {
+    const row = document.createElement('div');
+    row.className = 'list-row rule-row';
+    row.dataset.rid = rule.id || '';
+    const scopeOptions = RULE_SCOPES.map(([value, label]) =>
+      `<option value="${value}"${rule.scope === value ? ' selected' : ''}>${label}</option>`).join('');
+    const levelOptions = RULE_LEVELS.map(([value, label]) =>
+      `<option value="${value}"${rule.level === value ? ' selected' : ''}>${label}</option>`).join('');
+    row.innerHTML = `
+      <select data-rf="scope" style="width:125px">${scopeOptions}</select>
+      <select data-rf="level" style="width:115px">${levelOptions}</select>
+      <input data-rf="text" value="${esc(rule.text || '')}" placeholder="规则内容" style="flex:1">
+      <button class="btn small danger" data-act="rule-remove">删除</button>`;
+    return row;
+  }
+
+  function renderRules() {
+    const box = $('#rules-rows');
+    if (!box) return;
+    const rules = (draft.persona && draft.persona.rules) || [];
+    box.innerHTML = '';
+    if (!rules.length) {
+      box.innerHTML = '<div class="muted">还没有行为准则。添加一条“发送前 / 严禁”试试。</div>';
+      return;
+    }
+    rules.forEach((rule) => box.appendChild(ruleRow(rule)));
+  }
+
+  function collectRules(cfg) {
+    cfg.persona = cfg.persona || {};
+    const rules = [];
+    $$('#rules-rows .rule-row').forEach((row) => {
+      const read = (name) => {
+        const node = row.querySelector('[data-rf="' + name + '"]');
+        return node ? node.value.trim() : '';
+      };
+      const text = read('text');
+      if (!text) return;
+      rules.push({
+        id: row.dataset.rid || ('r' + Date.now() + Math.floor(Math.random() * 1000)),
+        scope: read('scope') || 'send',
+        level: read('level') || 'must',
+        text: text,
+      });
+    });
+    cfg.persona.rules = rules;
+  }
+
+  // ------------------------------------------------------------- blacklist
+  function renderBlacklist() {
+    const box = $('#blacklist-rows');
+    if (!box) return;
+    const data = (S && S.blacklist) || {};
+    const rows = data.accounts || [];
+    if (!rows.length) {
+      box.innerHTML = '<div class="muted">小黑屋是空的。</div>';
+      return;
+    }
+    box.innerHTML = rows.map((row) => {
+      const records = (row.records || []).map((rec, index) =>
+        `<div class="dep-entry"><span>${esc(fmtTime(rec.ts))} · ${esc(rec.by === 'manual' ? '手动' : '模型')}</span>`
+        + `<span>${esc(rec.reason)}</span>`
+        + `<button class="btn small danger" data-act="bl-delete" data-qq="${esc(row.qq)}" data-index="${index}">删除</button></div>`
+      ).join('');
+      return `<div class="dep-user">
+        <div class="dep-head">
+          <span class="mono">${esc(row.qq)}</span>
+          <span>${esc(row.name || '—')}</span>
+          <span class="${row.blocked ? 'bad' : 'muted'}">${row.blocked ? '已拦截' : '未拦截'} · ${row.count}/${esc(data.threshold || 3)} 次</span>
+          <button class="btn small" data-act="bl-clear" data-qq="${esc(row.qq)}">清空</button>
+        </div>
+        ${records || '<div class="muted">没有可显示的记录</div>'}
+      </div>`;
+    }).join('');
+  }
+
+  async function actBlacklistAdd(button) {
+    const qq = ($('#bl-qq') || {}).value ? $('#bl-qq').value.trim() : '';
+    const reason = ($('#bl-reason') || {}).value ? $('#bl-reason').value.trim() : '';
+    if (!qq || !reason) { toast('QQ 和理由都要填', 'err'); return; }
+    try {
+      await runEntry('blacklist_add', { qq: qq, reason: reason }, 30000);
+      $('#bl-qq').value = '';
+      $('#bl-reason').value = '';
+      toast('已记一次 ' + qq, 'ok');
+      await loadState(false);
+    } catch (err) {
+      toast('记录失败：' + err.message, 'err');
+    }
+  }
+
+  async function actBlacklistDelete(button) {
+    const qq = button.dataset.qq;
+    const index = Number(button.dataset.index);
+    if (!(await askConfirm('删除 ' + qq + ' 的这条记录吗？'))) return;
+    try {
+      await runEntry('blacklist_delete', { qq: qq, index: index }, 30000);
+      toast('已删除', 'ok');
+      await loadState(false);
+    } catch (err) {
+      toast('删除失败：' + err.message, 'err');
+    }
+  }
+
+  async function actBlacklistClear(button) {
+    const qq = button.dataset.qq;
+    if (!(await askConfirm('清空 ' + qq + ' 的全部小黑屋记录并解除拦截？'))) return;
+    try {
+      await runEntry('blacklist_clear', { qq: qq }, 30000);
+      toast('已清空 ' + qq, 'ok');
+      await loadState(false);
+    } catch (err) {
+      toast('清空失败：' + err.message, 'err');
+    }
+  }
+
   // ------------------------------------------------------------ dependency
   let OPEN_DEP = [];
 
@@ -936,6 +1056,8 @@
       renderProviders();
       renderOverrides();
       renderPolicies();
+      renderRules();
+      renderBlacklist();
       renderStatus();
       renderFavors();
       renderDependencies();
@@ -955,6 +1077,7 @@
     cfg.models.providers = collectProviders();
     collectOverrides(cfg);
     collectPolicies(cfg);
+    collectRules(cfg);
     return cfg;
   }
 
@@ -972,6 +1095,8 @@
       renderProviders();
       renderOverrides();
       renderPolicies();
+      renderRules();
+      renderBlacklist();
       renderStatus();
       setSaveStatus('已保存 ' + new Date().toLocaleTimeString('zh-CN'));
       toast('设置已保存', 'ok');
@@ -997,6 +1122,8 @@
       renderProviders();
       renderOverrides();
       renderPolicies();
+      renderRules();
+      renderBlacklist();
       renderFavors();
       renderDependencies();
       renderStatus();
@@ -1797,6 +1924,37 @@
         if (row) row.remove();
         return;
       }
+      if (act === 'rule-add') {
+        collectRules(draft);
+        const scopeNode = $('#rule-scope');
+        const levelNode = $('#rule-level');
+        const textNode = $('#rule-text');
+        const text = textNode ? textNode.value.trim() : '';
+        if (!text) { toast('规则内容不能为空', 'err'); return; }
+        draft.persona = draft.persona || {};
+        draft.persona.rules = draft.persona.rules || [];
+        draft.persona.rules.push({
+          id: 'r' + Date.now(),
+          scope: scopeNode ? scopeNode.value : 'send',
+          level: levelNode ? levelNode.value : 'must',
+          text: text,
+        });
+        if (textNode) textNode.value = '';
+        renderRules();
+        toast('已添加，记得点保存设置', 'ok');
+        return;
+      }
+      if (act === 'rule-remove') {
+        const row = button.closest('.rule-row');
+        collectRules(draft);
+        draft.persona = draft.persona || {};
+        draft.persona.rules = (draft.persona.rules || []).filter((rule) => rule.id !== (row ? row.dataset.rid : ''));
+        renderRules();
+        return;
+      }
+      if (act === 'bl-add') { actBlacklistAdd(button); return; }
+      if (act === 'bl-delete') { actBlacklistDelete(button); return; }
+      if (act === 'bl-clear') { actBlacklistClear(button); return; }
       const handlers = {
         'restart-onebot': actRestartOnebot,
         'sl-deploy': actSlDeploy,

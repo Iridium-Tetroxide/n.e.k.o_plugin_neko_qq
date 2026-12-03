@@ -266,3 +266,9 @@ pre.log {
 .dep-entry { display: flex; gap: 12px; align-items: baseline; padding: 5px 0; border-bottom: 1px dashed rgba(90, 50, 30, .12); font-size: 12px; }
 .dep-entry:last-child { border-bottom: 0; }
 .dep-entry b { min-width: 42px; text-align: right; color: #a8501f; }
+
+/* behavior rules & blacklist */
+.rule-row { margin-bottom: 6px; }
+.dep-user { border: 1px solid rgba(150, 90, 55, .22); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; background: rgba(255, 250, 242, .7); }
+.dep-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 6px; }
+.dep-head .bad { color: #c2414b; font-weight: 600; }

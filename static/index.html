@@ -235,6 +235,38 @@
           <label class="field" style="margin-top:12px"><span>自定义人设</span><textarea data-path="persona.text" data-type="text" rows="10" placeholder="例如：你是 N.E.K.O. 的猫娘助手，说话口语化，偶尔用颜文字……"></textarea><small>关闭「使用 N.E.K.O. 角色卡」后完全使用这段文本。</small></label>
         </div>
         <div class="card">
+          <h3>行为准则</h3>
+          <p class="hint">一条规则需要同时选“什么时候”和“强度”。<b>收到信息时</b>的规则会在读消息时交给模型；<b>发送前</b>的规则会在每条回复发出前逐条审查。<br>
+            <b>必须</b>＝一定符合；<b>可以</b>＝参考建议；<b>最好不要</b>＝只能偶尔出现；<b>严禁</b>＝一定不能出现。发送前只要“必须/严禁”有一条不符合，就会自动打回让模型重写，重写仍不合格则发送兜底回复。</p>
+          <label class="switch"><input type="checkbox" data-path="behavior.enabled"><span class="track"></span><b>启用行为准则</b></label>
+          <label class="switch"><input type="checkbox" data-path="behavior.review"><span class="track"></span><b>发送前逐条审查（会多一次模型调用）</b></label>
+          <div class="grid two" style="margin-top:10px">
+            <label class="field"><span>最多重写次数</span><input type="number" min="0" max="5" data-path="behavior.max_rewrites"></label>
+            <label class="field"><span>兜底回复（重写仍不合格时发送，留空则不发）</span><input type="text" data-path="behavior.fallback_reply"></label>
+          </div>
+          <div id="rules-rows" style="margin-top:10px"></div>
+          <div class="list-row" style="margin-top:8px">
+            <select id="rule-scope" style="width:130px"><option value="receive">收到信息时</option><option value="send">发送前</option></select>
+            <select id="rule-level" style="width:130px"><option value="must">必须</option><option value="may">可以</option><option value="avoid">最好不要</option><option value="never">严禁</option></select>
+            <input id="rule-text" placeholder="规则内容，例如：拒绝回答隐私问题" style="flex:1">
+            <button class="btn small" data-act="rule-add">添加准则</button>
+          </div>
+          <p class="hint" style="margin-top:8px">改完点右上角「保存设置」；规则 id 用于审查结果，不要重复。</p>
+        </div>
+        <div class="card">
+          <h3>小黑屋</h3>
+          <p class="hint">模型觉得对方严重越界时可以在回复里带一个隐藏的 <code>&lt;blacklist&gt;理由&lt;/blacklist&gt;</code>，插件记一次并隐藏该行。同一账号累计达到阈值后，插件会直接拦截它的消息，不再交给模型；主人不受影响（可在下面关闭保护）。每条记录都要理由，可以手动增加或删除单条，避免误判。</p>
+          <label class="switch"><input type="checkbox" data-path="blacklist.enabled"><span class="track"></span><b>启用小黑屋</b></label>
+          <label class="switch"><input type="checkbox" data-path="blacklist.protect_owner"><span class="track"></span><b>不拦截主人账号</b></label>
+          <label class="field" style="max-width:220px;margin-top:8px"><span>累计几次后拦截</span><input type="number" min="1" data-path="blacklist.threshold"></label>
+          <div id="blacklist-rows" style="margin-top:10px"></div>
+          <div class="list-row" style="margin-top:8px">
+            <input id="bl-qq" placeholder="QQ 号" style="width:160px">
+            <input id="bl-reason" placeholder="理由（必填）" style="flex:1">
+            <button class="btn small danger" data-act="bl-add">手动记一次</button>
+          </div>
+        </div>
+        <div class="card">
           <h3>回复风格提示</h3>
           <p class="hint">好感度、心情、记忆会自动拼进系统提示，不需要写在这里。</p>
           <div class="notice info">想让回复更短、更口语：可以在回复页把「每条最多字数」调小，「最多气泡数」调成 1～2。想让模型自己决定不说话：保留静默标记「[…]」并在回复概率之外让它自行判断。</div>

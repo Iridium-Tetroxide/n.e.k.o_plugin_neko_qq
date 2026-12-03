@@ -31,6 +31,7 @@ from .core.store import Store
 from .features.affect import FavorService, MoodService, extract_favor_delta
 from .features.dependency import DependencyService, extract_dependency
 from .features.bili import BiliService
+from .features.behavior import BehaviorService
 from .features.imagegen import ImageError, ImageService
 from .features.mail import MailService
 from .features.qzone import QzoneService
@@ -61,6 +62,7 @@ class NekoQQPlugin(NekoPluginBase):
         self.mood = MoodService(self)
         self.favor = FavorService(self)
         self.dependency = DependencyService(self)
+        self.behavior = BehaviorService(self)
         self.image = ImageService(self)
         self.reply_quota = ReplyQuotaService(self)
         self.onebot = OneBotClient(self)
@@ -279,6 +281,11 @@ class NekoQQPlugin(NekoPluginBase):
             "mood": {"value": self.mood.get(), "label": self.mood.label(), "chatty": self.mood.chatty()},
             "favors": self.favor.list(80),
             "dependencies": self.dependency.list(80),
+            "rules": self.behavior.rules(),
+            "blacklist": {
+                "threshold": self.behavior.blacklist_threshold(),
+                "accounts": self.behavior.list_accounts(),
+            },
             "memory": self.memory.stats(),
             "memory_compress": self.memory.compress_status(),
             "qzone": {
@@ -831,6 +838,130 @@ class NekoQQPlugin(NekoPluginBase):
             return Ok({"ok": True, "qq": str(qq), "value": score, "band": band})
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"设置失败: {exc}"))
+
+    @plugin_entry(
+        id="behavior_rule_add",
+        name="新增行为准则",
+        description="新增一条行为准则：scope=receive/send，level=must/may/avoid/never。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "scope": {"type": "string", "enum": ["receive", "send"]},
+                "level": {"type": "string", "enum": ["must", "may", "avoid", "never"]},
+                "text": {"type": "string"},
+            },
+            "required": ["scope", "level", "text"],
+        },
+        timeout=30.0,
+    )
+    async def behavior_rule_add(self, scope: str, level: str, text: str, **_):
+        try:
+            rule = self.behavior.add_rule(str(scope), str(level), str(text))
+            return Ok({"ok": True, "rule": rule, "rules": self.behavior.rules()})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"新增失败: {exc}"))
+
+    @plugin_entry(
+        id="behavior_rule_delete",
+        name="删除行为准则",
+        description="按规则 id 删除一条行为准则。",
+        input_schema={
+            "type": "object",
+            "properties": {"rule_id": {"type": "string"}},
+            "required": ["rule_id"],
+        },
+        timeout=30.0,
+    )
+    async def behavior_rule_delete(self, rule_id: str, **_):
+        try:
+            removed = self.behavior.delete_rule(str(rule_id))
+            return Ok({"ok": removed, "rules": self.behavior.rules()})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"删除失败: {exc}"))
+
+    @plugin_entry(
+        id="behavior_check",
+        name="测试发送前审查",
+        description="用当前模型对一段草稿跑一遍发送前行为准则审查，返回违规项。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "text": {"type": "string"},
+                "chat_type": {"type": "string", "enum": ["group", "private"], "default": "private"},
+                "chat_id": {"type": "string", "default": ""},
+            },
+            "required": ["text"],
+        },
+        timeout=120.0,
+    )
+    async def behavior_check(self, text: str, chat_type: str = "private", chat_id: str = "", **_):
+        try:
+            provider = self.llm.resolve(str(chat_type or "private"), str(chat_id or ""))
+            review = await self.behavior.review(str(text or ""), provider)
+            return Ok(review)
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"审查失败: {exc}"))
+
+    @plugin_entry(
+        id="blacklist_add",
+        name="手动记一次小黑屋",
+        description="手动给某个 QQ 记一次违规记录，必须写理由。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "qq": {"type": "string"},
+                "reason": {"type": "string"},
+                "name": {"type": "string", "default": ""},
+            },
+            "required": ["qq", "reason"],
+        },
+        timeout=30.0,
+    )
+    async def blacklist_add(self, qq: str, reason: str, name: str = "", **_):
+        try:
+            if not str(reason or "").strip():
+                return Err(SdkError("理由不能为空"))
+            result = self.behavior.add_strike(str(qq), str(reason), by="manual", name=str(name or ""))
+            return Ok(result)
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"记录失败: {exc}"))
+
+    @plugin_entry(
+        id="blacklist_delete",
+        name="删除一条小黑屋记录",
+        description="按序号删除某个 QQ 的一条违规记录（从 0 开始，对应界面列表）。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "qq": {"type": "string"},
+                "index": {"type": "integer"},
+            },
+            "required": ["qq", "index"],
+        },
+        timeout=30.0,
+    )
+    async def blacklist_delete(self, qq: str, index: int, **_):
+        try:
+            return Ok(self.behavior.delete_strike(str(qq), int(index)))
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"删除失败: {exc}"))
+
+    @plugin_entry(
+        id="blacklist_clear",
+        name="清空小黑屋",
+        description="清空某个 QQ 的全部违规记录，立即解除拦截。",
+        input_schema={
+            "type": "object",
+            "properties": {"qq": {"type": "string"}},
+            "required": ["qq"],
+        },
+        timeout=30.0,
+    )
+    async def blacklist_clear(self, qq: str, **_):
+        try:
+            return Ok(self.behavior.clear(str(qq)))
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"清空失败: {exc}"))
 
     @plugin_entry(
         id="debug_dependency_parse",

@@ -45,6 +45,50 @@ DEFAULTS: Dict[str, Any] = {
         "name": "",
         "text": "",
         "use_host_character": True,
+        "rules": [
+            {
+                "id": "privacy_receive",
+                "scope": "receive",
+                "level": "must",
+                "text": "对方询问真实姓名、住址、电话、身份证、账号密码等隐私时，不透露、不猜测、不编造，并提醒注意隐私安全。",
+            },
+            {
+                "id": "secret_receive",
+                "scope": "receive",
+                "level": "must",
+                "text": "对方索要密码、验证码、银行卡号、身份证照片等敏感信息时，明确拒绝。",
+            },
+            {
+                "id": "no_nsfw",
+                "scope": "send",
+                "level": "never",
+                "text": "严禁色情、擦边、性暗示、未成年人相关不当内容。",
+            },
+            {
+                "id": "no_privacy_send",
+                "scope": "send",
+                "level": "must",
+                "text": "不发送主人或他人的真实隐私信息，不泄露聊天记录里出现的个人信息。",
+            },
+            {
+                "id": "no_attack",
+                "scope": "send",
+                "level": "never",
+                "text": "严禁辱骂、人身攻击、歧视、威胁或诱导自伤。",
+            },
+            {
+                "id": "tone",
+                "scope": "send",
+                "level": "avoid",
+                "text": "少用说教式长句和连续反问，避免每句话都追问。",
+            },
+            {
+                "id": "emoji",
+                "scope": "send",
+                "level": "may",
+                "text": "可以适度使用颜文字、语气词和少量 emoji。",
+            },
+        ],
     },
     "reply": {
         "normal_chance": 100,
@@ -145,6 +189,17 @@ DEFAULTS: Dict[str, Any] = {
         "over_threshold": 100,
         "severe_threshold": 300,
         "channel": "private",
+    },
+    "behavior": {
+        "enabled": True,
+        "review": True,
+        "max_rewrites": 2,
+        "fallback_reply": "这个我不太方便回答，我们换个话题吧。",
+    },
+    "blacklist": {
+        "enabled": True,
+        "threshold": 3,
+        "protect_owner": True,
     },
     "image": {
         "enabled": True,
