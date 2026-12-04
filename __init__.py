@@ -930,23 +930,26 @@ class NekoQQPlugin(NekoPluginBase):
     @plugin_entry(
         id="dependency_adjust",
         name="手动增减依赖度",
-        description="为指定 QQ 增加/减少依赖度分数（仅插件界面使用，不发汇报通知）。",
+        description="为指定 QQ 增加/减少依赖度分数（仅插件界面使用；可按界面选择发汇报/排队提醒）。",
         input_schema={
             "type": "object",
             "properties": {
                 "qq": {"type": "string"},
                 "delta": {"type": "number"},
+                "report": {"type": "boolean", "default": False},
+                "remind": {"type": "boolean", "default": False},
             },
             "required": ["qq", "delta"],
         },
         timeout=30.0,
     )
-    async def dependency_adjust(self, qq: str, delta: float, **_):
+    async def dependency_adjust(self, qq: str, delta: float, report: bool = False, remind: bool = False, **_):
         try:
-            score = self.dependency.set_manual(str(qq), self.dependency.get(str(qq)) + float(delta))
+            result = await self.dependency.manual_adjust(str(qq), float(delta), bool(report), bool(remind))
+            score = float(result.get("after", self.dependency.get(str(qq))))
             over, severe = self.dependency.thresholds()
             band = "严重依赖" if score >= severe else ("过度依赖" if score >= over else "正常")
-            return Ok({"ok": True, "qq": str(qq), "value": score, "band": band})
+            return Ok({"ok": True, "qq": str(qq), "value": score, "band": band, **result})
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"调整失败: {exc}"))
 

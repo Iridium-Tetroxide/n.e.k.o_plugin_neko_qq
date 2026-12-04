@@ -137,13 +137,67 @@ class DependencyService:
         """Manual UI edit: change the score only, never queue a model warning."""
         score = max(0.0, float(value))
         data = self._raw(qq)
+        before = float(data.get("score", 0.0))
         data["score"] = round(score, 2)
         data["updated"] = time.time()
         # A hand edit is not a detected dependence event: clear any pending
         # severe-injection flag so the next chat message is not ambushed.
         data["pending"] = False
         self._save(qq, data)
+        if abs(score - before) >= 0.01:
+            self._append_entry(qq, score - before, "手动调整", "manual", "")
         return score
+
+    async def manual_adjust(
+        self,
+        qq: Any,
+        delta: float,
+        report: bool = False,
+        remind: bool = False,
+    ) -> Dict[str, Any]:
+        """Apply a UI-driven change, optionally reporting/queuing one reminder.
+
+        Crossings are evaluated against the score before the edit so a single
+        edit that jumps over both thresholds is only reported and reminded once.
+        """
+        result: Dict[str, Any] = {
+            "before": self.get(qq),
+            "after": self.get(qq),
+            "applied": 0.0,
+            "crossed": [],
+            "reported": False,
+            "reminded": False,
+        }
+        if not qq:
+            result["reason"] = "missing-qq"
+            return result
+        before = float(result["before"])
+        after = max(0.0, before + float(delta))
+        applied = round(after - before, 2)
+        if abs(applied) < 0.01:
+            result["reason"] = "no-change"
+            return result
+        over, severe = self.thresholds()
+        crossed: List[str] = []
+        if before < over <= after:
+            crossed.append("over")
+        if before < severe <= after:
+            crossed.append("severe")
+        data = self._raw(qq)
+        data["score"] = round(after, 2)
+        data["updated"] = time.time()
+        # A manual edit never inherits an old warning flag. It queues a new
+        # warning only when the operator explicitly asked for it.
+        data["pending"] = bool(remind and crossed)
+        self._save(qq, data)
+        self._append_entry(qq, applied, "手动调整", "manual", "")
+        result.update({"after": after, "applied": applied, "crossed": crossed, "reminded": bool(remind and crossed)})
+        if report and crossed:
+            kind = "warning" if "severe" in crossed else "reminder"
+            threshold = severe if kind == "warning" else over
+            await self._notify_owner(kind, qq, str(data.get("name") or ""), after, threshold)
+            result["reported"] = True
+        return result
 
     async def add_direct(
         self,

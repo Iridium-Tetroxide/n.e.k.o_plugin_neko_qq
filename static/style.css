@@ -272,3 +272,8 @@ pre.log {
 .dep-user { border: 1px solid rgba(150, 90, 55, .22); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; background: rgba(255, 250, 242, .7); }
 .dep-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 6px; }
 .dep-head .bad { color: #c2414b; font-weight: 600; }
+
+.neko-modal-overlay{position:fixed;inset:0;z-index:9999;background:rgba(8,10,16,.62);display:flex;align-items:center;justify-content:center;padding:24px}
+.neko-modal-box{max-width:520px;width:100%;background:var(--card,#171a22);border:1px solid var(--line,#2c3140);border-radius:14px;padding:22px 24px;box-shadow:0 18px 50px rgba(0,0,0,.45)}
+.neko-modal-box h3{margin:0 0 10px;font-size:16px}
+.neko-modal-box p{margin:0;color:var(--muted,#a7adbb);line-height:1.7;font-size:13px}

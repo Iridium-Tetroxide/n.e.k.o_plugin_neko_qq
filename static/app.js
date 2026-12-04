@@ -1254,14 +1254,66 @@
     }
   }
 
+  function confirmThree(title, message) {
+    return new Promise((resolve) => {
+      const overlay = document.createElement('div');
+      overlay.className = 'neko-modal-overlay';
+      overlay.innerHTML = '<div class="neko-modal-box">'
+        + '<h3>' + esc(title) + '</h3>'
+        + '<p>' + esc(message).replace(/\n/g, '<br>') + '</p>'
+        + '<div class="row" style="justify-content:flex-end;gap:8px;margin-top:16px">'
+        + '<button class="btn ghost" data-choice="undo">撤销</button>'
+        + '<button class="btn ghost" data-choice="no">否</button>'
+        + '<button class="btn" data-choice="yes">是</button>'
+        + '</div></div>';
+      const finish = (value) => { overlay.remove(); resolve(value); };
+      overlay.querySelectorAll('[data-choice]').forEach((btn) => {
+        btn.addEventListener('click', () => finish(btn.dataset.choice));
+      });
+      overlay.addEventListener('click', (event) => {
+        if (event.target === overlay) finish('undo');
+      });
+      document.body.appendChild(overlay);
+    });
+  }
+
   async function actDependencyAdd() {
     const qq = $('#dependency-qq').value.trim();
     const delta = asNumber($('#dependency-delta').value, 0);
     if (!qq) { toast('填写 QQ 号', 'err'); return; }
     if (!delta) { toast('填一个非 0 的增减值', 'err'); return; }
+    const cfg = (S && S.config && S.config.dependency) || {};
+    const over = Number(cfg.over_threshold ?? 100);
+    const severe = Number(cfg.severe_threshold ?? 300);
+    const row = (S && S.dependencies || []).find((item) => String(item.qq) === qq);
+    const before = Number(row ? row.score : 0) || 0;
+    const after = Math.max(0, before + delta);
+    const crossed = [];
+    if (before < over && after >= over) crossed.push('过度依赖（' + Math.round(over) + '）');
+    if (before < severe && after >= severe) crossed.push('严重依赖（' + Math.round(severe) + '）');
     try {
-      const result = await runEntry('dependency_adjust', { qq: qq, delta: delta }, 30000);
-      toast('依赖度已更新：' + Math.round(Number(result.value) || 0) + '（' + (result.band || '') + '）', 'ok');
+      let report = false;
+      let remind = false;
+      if (crossed.length) {
+        const one = await confirmThree(
+          '依赖度跨过阈值',
+          '这次手动调整会把依赖度从 ' + Math.round(before) + ' 变成 ' + Math.round(after)
+            + '，跨过：' + crossed.join('、') + '。\n\n是否要在指定的报告路径里给主人发送提醒？',
+        );
+        if (one === 'undo') { toast('已撤销，依赖度没有改动', 'ok'); return; }
+        const two = await confirmThree(
+          '是否加入下一轮回复提醒',
+          '是否在下一轮回复给该用户加入过度依赖提醒？\n（一次跨过多个阈值也只提醒一次）',
+        );
+        if (two === 'undo') { toast('已撤销，依赖度没有改动', 'ok'); return; }
+        report = one === 'yes';
+        remind = two === 'yes';
+      }
+      const result = await runEntry('dependency_adjust', { qq: qq, delta: delta, report: report, remind: remind }, 30000);
+      let extra = '';
+      if (result.reported) extra += '，已发主人汇报';
+      if (result.reminded) extra += '，下一轮会加入提醒';
+      toast('依赖度已更新：' + Math.round(Number(result.value) || 0) + '（' + (result.band || '') + '）' + extra, 'ok');
       await loadState(false);
     } catch (err) {
       toast('调整失败：' + err.message, 'err');
