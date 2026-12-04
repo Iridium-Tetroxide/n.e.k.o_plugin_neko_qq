@@ -436,7 +436,8 @@ class QQBot:
             self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id, media=images)
             return
 
-        system = self.plugin.persona.system_prompt(chat_type, chat_id, qq)
+        trust = await self.plugin.trust.get(qq) if qq else None
+        system = self.plugin.persona.system_prompt(chat_type, chat_id, qq, trust)
         messages = self.plugin.persona.reply_messages(chat_type, chat_id, qq, name, model_text, history)
         data_urls: List[str] = []
         if images and cfg.get("reply.see_images", True) and provider.get(

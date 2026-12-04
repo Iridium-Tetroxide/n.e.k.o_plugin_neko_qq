@@ -97,6 +97,24 @@ class LLMHub:
             if not provider.get("id"):
                 continue
             out.append(provider)
+        # The host model gateway is always available as the first option.  The
+        # synthetic provider is never persisted; ``model`` is the declared
+        # plugin usage alias resolved by N.E.K.O. itself.
+        if not any(item.get("id") == "neko" for item in out):
+            out.insert(0, {
+                "id": "neko",
+                "name": "NEKO 内置模型",
+                "type": "host",
+                "base_url": "",
+                "api_key": "",
+                "model": "chat",
+                "temperature": 0.8,
+                "max_tokens": 800,
+                "timeout": 120,
+                "vision": True,
+                "enabled": True,
+                "builtin": True,
+            })
         return out
 
     def provider(self, provider_id: str) -> Optional[Dict[str, Any]]:

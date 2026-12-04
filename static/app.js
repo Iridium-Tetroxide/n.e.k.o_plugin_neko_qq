@@ -239,7 +239,9 @@
   function renderProviderOptions(select, selected) {
     if (!select) return;
     const keep = selected != null ? selected : select.value;
-    select.innerHTML = '<option value="">（未设置）</option>' + (draft.models.providers || [])
+    const list = (draft.models.providers || []).slice();
+    if (!list.some((p) => p.id === 'neko')) list.unshift({ id: 'neko', name: 'NEKO 内置模型', type: 'host' });
+    select.innerHTML = '<option value="">（未设置）</option>' + list
       .map((p) => `<option value="${esc(p.id)}">${esc(p.name || p.model || p.id)}（${esc(p.type || 'openai')}）</option>`)
       .join('');
     select.value = keep || '';
@@ -274,7 +276,8 @@
   }
 
   function collectProviders() {
-    return $$('#providers-rows .list-row').map((row) => {
+    const builtin = (draft.models.providers || []).filter((p) => p.builtin || p.id === 'neko');
+    const rows = $$('#providers-rows .list-row').map((row) => {
       const read = (name) => {
         const node = row.querySelector('[data-pf="' + name + '"]');
         return node ? node.value.trim() : '';
@@ -294,14 +297,21 @@
         vision: visionNode ? Boolean(visionNode.checked) : previous.vision !== false,
       };
     });
+    if (!builtin.length) builtin.push({ id: 'neko', name: 'NEKO 内置模型', type: 'host', model: 'chat', vision: true, builtin: true });
+    return rows.concat(builtin);
   }
 
   function renderProviders() {
     const box = $('#providers-rows');
     box.innerHTML = '';
-    const list = draft.models.providers || [];
+    const all = draft.models.providers || [];
+    const builtin = all.find((p) => p.builtin || p.id === 'neko');
+    if (builtin) {
+      box.innerHTML = '<div class="muted" style="padding:4px 2px 8px">NEKO 内置模型由 N.E.K.O. 提供，不在这里编辑；直接在模型路由里选择「NEKO 内置模型」。</div>';
+    }
+    const list = all.filter((p) => !p.builtin);
     if (!list.length) {
-      box.innerHTML = '<div class="muted" style="padding:8px 2px">还没有模型。点「添加模型」，或从 N.E.K.O. 导入。</div>';
+      if (!builtin) box.innerHTML += '<div class="muted" style="padding:8px 2px">还没有模型。点「添加模型」，或从 N.E.K.O. 导入。</div>';
       return;
     }
     list.forEach((provider) => box.appendChild(providerRow(provider)));
@@ -410,6 +420,12 @@
   }
 
   // ---------------------------------------------------------------- favors
+  function trustText(row) {
+    if (row.trust == null || !row.trust_source || row.trust_source === 'uncached' || row.trust_source === 'unreachable' || row.trust_source === 'pending') return '—';
+    const score = Math.round((Number(row.trust) || 0) * 100);
+    return score + '% ' + (row.trust_band || '');
+  }
+
   function renderFavors() {
     const box = $('#favors-rows');
     if (!box) return;
@@ -419,7 +435,7 @@
       return;
     }
     const table = document.createElement('table');
-    table.innerHTML = '<thead><tr><th>QQ</th><th>昵称</th><th>好感度</th><th>锁定</th><th>状态</th><th>今日变化</th><th>更新时间</th><th></th></tr></thead>';
+    table.innerHTML = '<thead><tr><th>QQ</th><th>昵称</th><th>好感度</th><th>信任度</th><th>锁定</th><th>状态</th><th>今日变化</th><th>更新时间</th><th></th></tr></thead>';
     const tbody = document.createElement('tbody');
     rows.forEach((row) => {
       const tr = document.createElement('tr');
@@ -431,6 +447,7 @@
         <td class="mono">${esc(row.qq)}</td>
         <td>${esc(row.name || '—')}</td>
         <td><input type="number" step="0.1" style="width:90px" value="${esc(value)}"></td>
+        <td class="muted">${esc(trustText(row))}</td>
         <td><button class="btn small ${row.locked ? 'active' : ''}" data-act="favor-lock" data-qq="${esc(row.qq)}" data-locked="${row.locked ? '1' : '0'}">${row.locked ? '已锁定' : '锁定'}</button></td>
         <td>${esc(row.band || '')}</td>
         <td class="muted">${esc(dailyText)}</td>
@@ -1061,6 +1078,10 @@
       renderStatus();
       renderFavors();
       renderDependencies();
+      if (S && S.trust) {
+        const cached = Object.keys(S.trust.cached || {}).length;
+        text('trust-status', (S.trust.enabled ? '已启用' : '已停用') + ' · 已缓存 ' + cached + ' 人');
+      }
       setSaveStatus('已加载 ' + new Date().toLocaleTimeString('zh-CN'));
       if (announce) toast('状态已刷新', 'ok');
     } catch (err) {
@@ -1883,7 +1904,22 @@
     $$('.nav button').forEach((btn) => btn.addEventListener('click', () => showTab(btn.dataset.tab)));
 
     $('#btn-save').addEventListener('click', saveConfig);
-    $('#btn-reload').addEventListener('click', () => loadState(true));
+    $('#btn-reload').addEventListener('click', async (event) => {
+    const btn = event.currentTarget;
+    const before = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '刷新中…';
+    try {
+      await loadState(true);
+      toast('状态已刷新', 'ok');
+    } catch (err) {
+      setSaveStatus('刷新失败');
+      toast('刷新失败：' + (err && err.message ? err.message : err), 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = before;
+    }
+  });
     $('#btn-reset').addEventListener('click', resetConfig);
 
     const slider = $('#mood-slider');
@@ -1977,7 +2013,24 @@
       'favor-lock': () => actFavorLock(button),
       'dependency-save': () => actDependencySave(button),
       'dependency-entries': () => actDependencyEntries(button),
-        'favors-refresh': () => loadState(true),
+              'favors-refresh': () => loadState(true),
+      'trust-refresh': async (button) => {
+        const before = button.textContent;
+        button.disabled = true;
+        button.textContent = '读取中…';
+        try {
+          const res = await runEntry('trust_refresh', {}, 90000);
+          const count = (res && res.profiles) ? res.profiles.length : 0;
+          text('trust-status', count ? ('已读取 ' + count + ' 人') : '没有可读取的账号');
+          toast('信任度已刷新', 'ok');
+          await loadState(false);
+        } catch (err) {
+          toast('刷新信任度失败：' + (err && err.message ? err.message : err), 'err');
+        } finally {
+          button.disabled = false;
+          button.textContent = before;
+        }
+      },
         'mem-window': actMemWindow,
         'mem-toggle': toggleMemBody,
         'mem-refresh': loadMemoryOverview,

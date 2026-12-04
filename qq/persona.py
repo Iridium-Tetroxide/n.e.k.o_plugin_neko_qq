@@ -96,7 +96,7 @@ class PersonaService:
         return "。".join(parts) + "。" if parts else ""
 
     # -- system prompt -----------------------------------------------------
-    def system_prompt(self, chat_type: str, chat_id: Any, speaker_qq: Any) -> str:
+    def system_prompt(self, chat_type: str, chat_id: Any, speaker_qq: Any, trust: Any = None) -> str:
         cfg = self.plugin.cfg
         marker = str(cfg.get("reply.no_reply_marker", "[…]") or "[…]")
         max_bubbles = int(cfg.get("reply.max_bubbles", 3) or 3)
@@ -104,8 +104,11 @@ class PersonaService:
         mood = self.plugin.mood.prompt_line()
         if mood:
             blocks.append(mood)
+        trust_line = self.plugin.trust.prompt_line(trust) if speaker_qq else ""
+        if trust_line:
+            blocks.append(trust_line)
         if speaker_qq:
-            blocks.append(self.plugin.favor.tone(speaker_qq))
+            blocks.append(self.plugin.favor.tone(speaker_qq, trust))
             stage = self.plugin.favor.stage_block(speaker_qq)
             if stage:
                 blocks.append(stage)
@@ -241,7 +244,6 @@ class PersonaService:
             "5. 不要输出任何 XML/HTML 标签（包括 <favor>），不要暴露自己是 AI 或插件。"
         )
         return "\n\n".join(b for b in blocks if b)
-
     def mail_reply_prompt(self, subject: str, body: str, sender: str) -> List[Dict[str, str]]:
         content = (
             "【任务】你在用 QQ 邮箱回复下面这封来信。\n"

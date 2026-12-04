@@ -35,11 +35,17 @@ DEFAULTS: Dict[str, Any] = {
     },
     "models": {
         "providers": [],
-        "global": "",
+        "global": "neko",
         "private_default": "",
         "group_default": "",
         "private_overrides": {},
         "group_overrides": {},
+    },
+    "trust": {
+        "enabled": True,
+        "weight": 0.7,
+        "cache_ttl": 30,
+        "api": "http://127.0.0.1:48912/internal/trust/profile",
     },
     "persona": {
         "name": "",

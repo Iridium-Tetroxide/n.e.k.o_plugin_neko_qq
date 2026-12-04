@@ -33,6 +33,7 @@ from .features.dependency import DependencyService, extract_dependency
 from .features.bili import BiliService
 from .features.behavior import BehaviorService
 from .features.imagegen import ImageError, ImageService
+from .core.trust import TrustService
 from .features.mail import MailService
 from .features.qzone import QzoneService
 from .features.replyquota import ReplyQuotaService
@@ -61,6 +62,7 @@ class NekoQQPlugin(NekoPluginBase):
         self.memory = MemoryService(self)
         self.mood = MoodService(self)
         self.favor = FavorService(self)
+        self.trust = TrustService(self)
         self.dependency = DependencyService(self)
         self.behavior = BehaviorService(self)
         self.image = ImageService(self)
@@ -248,6 +250,20 @@ class NekoQQPlugin(NekoPluginBase):
             await self.bot.notify_owner(f"QQ 助手已上线：{info.get('nickname')} ({info.get('self_id')})")
 
     # -- state -------------------------------------------------------------
+    def _favors_with_trust(self) -> List[Dict[str, Any]]:
+        rows = self.favor.list(80)
+        for row in rows:
+            try:
+                summary = self.trust.cached(row.get("qq"))
+                row["trust"] = summary.get("score")
+                row["trust_band"] = summary.get("band_label")
+                row["trust_source"] = summary.get("source")
+            except Exception:  # noqa: BLE001
+                row["trust"] = None
+                row["trust_band"] = ""
+                row["trust_source"] = "error"
+        return rows
+
     async def _state(self) -> Dict[str, Any]:
         if not self._background_started:
             # Older hosts may not call _on_command_loop_start; an entry handler also
@@ -279,8 +295,13 @@ class NekoQQPlugin(NekoPluginBase):
                 "routing": self.llm.routing_table(),
             },
             "mood": {"value": self.mood.get(), "label": self.mood.label(), "chatty": self.mood.chatty()},
-            "favors": self.favor.list(80),
+            "favors": self._favors_with_trust(),
             "dependencies": self.dependency.list(80),
+            "trust": {
+                "enabled": self.trust.enabled(),
+                "weight": self.trust.weight(),
+                "cached": self.trust.cached_all(),
+            },
             "rules": self.behavior.rules(),
             "blacklist": {
                 "threshold": self.behavior.blacklist_threshold(),
@@ -823,6 +844,44 @@ class NekoQQPlugin(NekoPluginBase):
             return Err(SdkError(f"锁定失败: {exc}"))
 
     @plugin_entry(
+        id="trust_refresh",
+        name="刷新主线信任度",
+        description="从 N.E.K.O 主线读取信任档案；qq 留空时刷新好感列表前 50 人。",
+        input_schema={
+            "type": "object",
+            "properties": {"qq": {"type": "string"}},
+        },
+        timeout=60.0,
+    )
+    async def trust_refresh(self, qq: str = "", **_):
+        try:
+            if str(qq or "").strip():
+                row = await self.trust.fetch(str(qq).strip())
+                return Ok({"ok": True, "profiles": [row]})
+            rows = await self.trust.snapshot()
+            return Ok({"ok": True, "profiles": rows})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"刷新信任度失败: {exc}"))
+
+    @plugin_entry(
+        id="trust_profile",
+        name="查看主线信任度",
+        description="读取某个 QQ 在 N.E.K.O 主线里的信任档案摘要。",
+        input_schema={
+            "type": "object",
+            "properties": {"qq": {"type": "string"}},
+            "required": ["qq"],
+        },
+        timeout=30.0,
+    )
+    async def trust_profile(self, qq: str, **_):
+        try:
+            row = await self.trust.fetch(str(qq))
+            return Ok({"ok": True, "profile": row})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取信任度失败: {exc}"))
+
+    @plugin_entry(
         id="dependency_set",
         name="修改依赖度",
         description="直接设置某个 QQ 的依赖度分数（仅插件界面使用）。",
@@ -1051,7 +1110,8 @@ class NekoQQPlugin(NekoPluginBase):
     )
     async def debug_prompt(self, chat_type: str = "private", chat_id: str = "", qq: str = "", **_):
         try:
-            prompt = self.persona.system_prompt(chat_type, chat_id, qq or None)
+            trust = await self.trust.get(qq) if qq else None
+            prompt = self.persona.system_prompt(chat_type, chat_id, qq or None, trust)
             return Ok(
                 {
                     "prompt": prompt,

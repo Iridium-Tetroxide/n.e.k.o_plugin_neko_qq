@@ -340,17 +340,51 @@ class FavorService:
             return "有好感"
         return "很喜欢"
 
-    def tone(self, qq: Any) -> str:
+    def tone(self, qq: Any, trust: Optional[Dict[str, Any]] = None) -> str:
         value = self.get(qq)
-        band = self.band(qq)
+        favor_band = self.band(qq)
+        if not trust:
+            guidance = {
+                "非常反感": "你对这个人明显不耐烦，回复要短、冷淡，不要主动延展话题，也不要撒娇。",
+                "不太喜欢": "你对这个人有点疏离，语气平淡客气，不主动开玩笑。",
+                "普通": "你对这个人的态度是普通朋友，自然、礼貌、偶尔搭话。",
+                "有好感": "你对这个人有好感，语气更柔和亲近，愿意多聊两句，可以有一点小关心。",
+                "很喜欢": "你很喜欢这个人，语气亲昵、黏人一点，会主动关心、撒娇或用昵称。",
+            }[favor_band]
+            return f"【对当前说话人的好感度】{value:.0f}（{favor_band}）。{guidance}{self.budget_note(qq)}"
+
+        # Trust is the primary strategy; favorability only shades the tone.
+        # The piecewise favor signal keeps the original five bands meaningful
+        # after the 0.7/0.3 blend.
+        favor_signal = { "非常反感": 0.10, "不太喜欢": 0.25, "普通": 0.45, "有好感": 0.70, "很喜欢": 0.90 }[favor_band]
+        weight = float(trust.get("weight") or 0.7) if isinstance(trust, dict) else 0.7
+        weight = max(0.0, min(1.0, weight))
+        score = float(trust.get("score", 0.5))
+        effective = favor_signal * (1.0 - weight) + score * weight
+        # 好感度降级保留：明确的反感/不喜欢不能被高信任直接抹平。
+        if favor_band == "非常反感":
+            effective = min(effective, 0.10)
+        elif favor_band == "不太喜欢":
+            effective = min(effective, 0.28)
+        if effective < 0.30:
+            combined = "不太喜欢"
+        elif effective < 0.50:
+            combined = "普通"
+        elif effective < 0.70:
+            combined = "有好感"
+        else:
+            combined = "很喜欢"
         guidance = {
-            "非常反感": "你对这个人明显不耐烦，回复要短、冷淡，不要主动延展话题，也不要撒娇。",
-            "不太喜欢": "你对这个人有点疏离，语气平淡客气，不主动开玩笑。",
-            "普通": "你对这个人的态度是普通朋友，自然、礼貌、偶尔搭话。",
-            "有好感": "你对这个人有好感，语气更柔和亲近，愿意多聊两句，可以有一点小关心。",
-            "很喜欢": "你很喜欢这个人，语气亲昵、黏人一点，会主动关心、撒娇或用昵称。",
-        }[band]
-        return f"【对当前说话人的好感度】{value:.0f}（{band}）。{guidance}{self.budget_note(qq)}"
+            "不太喜欢": "综合语气偏疏离：礼貌、简短、克制，不主动延展话题，也不撒娇。",
+            "普通": "综合语气是普通朋友：自然、礼貌、偶尔搭话，先观察再亲近。",
+            "有好感": "综合语气偏亲近：柔和一些，愿意多聊两句，可以有一点小关心。",
+            "很喜欢": "综合语气亲近：语气亲昵一点，可以主动关心或用昵称，但不越界。",
+        }[combined]
+        return (
+            f"【对当前说话人的好感度】{value:.0f}（{favor_band}）。\n"
+            f"【主线信任度】{score:.2f}/1.00（{trust.get('band_label', trust.get('band', '未知'))}）。\n"
+            f"【综合语气·信任优先】{combined}。{guidance}{self.budget_note(qq)}"
+        )
 
     def stage_block(self, qq: Any) -> str:
         rules = str(self.plugin.cfg.get("favor.stage_rules", "") or "").strip()
@@ -362,7 +396,8 @@ class FavorService:
             f"【当前好感阶段】{label}（{value:.1f}/100）\n"
             f"【各阶段相处规则】\n{rules}\n"
             "【阶段优先】必须严格按当前阶段执行：阶段不允许的亲密举动（拥抱、贴贴、亲密称呼等）要拒绝，"
-            "对方强行越界时可以用 <favor> 扣分；阶段允许时才接受，也只有真实感到亲近时才加分。"
+            "对方强行越界时可以用 <favor> 扣分；阶段允许时才接受，也只有真实感到亲近时才加分。\n"
+            "【与信任度冲突时】以主线信任度为准；好感阶段只约束亲密程度，不能把低信任的语气推高。"
         )
 
     def list(self, limit: int = 100) -> List[Dict[str, Any]]:
