@@ -421,9 +421,11 @@
 
   // ---------------------------------------------------------------- favors
   function trustText(row) {
-    if (row.trust == null || !row.trust_source || row.trust_source === 'uncached' || row.trust_source === 'unreachable' || row.trust_source === 'pending') return '—';
+    const manual = Number(row.trust_manual) || 0;
+    if (row.trust == null || !row.trust_source) return '—';
+    if (!manual && (row.trust_source === 'uncached' || row.trust_source === 'unreachable' || row.trust_source === 'pending')) return '—';
     const score = Math.round((Number(row.trust) || 0) * 100);
-    return score + '% ' + (row.trust_band || '');
+    return score + '% ' + (row.trust_band || '') + (manual ? '（手动 ' + (manual > 0 ? '+' : '') + manual.toFixed(2) + '）' : '');
   }
 
   function renderFavors() {
@@ -1237,6 +1239,35 @@
     }
   }
 
+  async function actTrustAdjust() {
+    const qq = $('#trust-qq').value.trim();
+    const delta = asNumber($('#trust-delta').value, 0);
+    if (!qq) { toast('填写 QQ 号', 'err'); return; }
+    if (!delta) { toast('填一个非 0 的增减值', 'err'); return; }
+    try {
+      const result = await runEntry('trust_adjust', { qq: qq, delta: delta }, 30000);
+      const p = (result && result.profile) || {};
+      toast('信任度已更新：' + Math.round((Number(p.score) || 0) * 100) + '% ' + (p.band_label || ''), 'ok');
+      await loadState(false);
+    } catch (err) {
+      toast('调整失败：' + err.message, 'err');
+    }
+  }
+
+  async function actDependencyAdd() {
+    const qq = $('#dependency-qq').value.trim();
+    const delta = asNumber($('#dependency-delta').value, 0);
+    if (!qq) { toast('填写 QQ 号', 'err'); return; }
+    if (!delta) { toast('填一个非 0 的增减值', 'err'); return; }
+    try {
+      const result = await runEntry('dependency_adjust', { qq: qq, delta: delta }, 30000);
+      toast('依赖度已更新：' + Math.round(Number(result.value) || 0) + '（' + (result.band || '') + '）', 'ok');
+      await loadState(false);
+    } catch (err) {
+      toast('调整失败：' + err.message, 'err');
+    }
+  }
+
   async function actFavorAdd() {
     const qq = $('#favor-qq').value.trim();
     const delta = asNumber($('#favor-delta').value, 0);
@@ -2007,6 +2038,8 @@
         'import-host': actImportHost,
         'mood-set': actMoodSet,
         'favor-add': actFavorAdd,
+        'trust-adjust': actTrustAdjust,
+        'dependency-add': actDependencyAdd,
         'favor-stage-save': actFavorStageSave,
         'favor-stage-reset': actFavorStageReset,
         'favor-save': () => actFavorSave(button),

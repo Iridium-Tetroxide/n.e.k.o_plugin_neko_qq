@@ -104,6 +104,73 @@ class TrustService:
     def _api(self) -> str:
         return str(self.plugin.cfg.get("trust.api", "") or "http://127.0.0.1:48912/internal/trust/profile")
 
+    # -- manual offset -----------------------------------------------------
+    def _manual_key(self, qq: Any) -> str:
+        return f"trust_manual:{qq}"
+
+    def manual(self, qq: Any) -> float:
+        """Local adjustment added on top of the mainline trust score."""
+        if not qq:
+            return 0.0
+        try:
+            return float(self.plugin.sqlite.get_kv(self._manual_key(str(qq)), 0.0) or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _apply_manual(self, summary: Dict[str, Any], qq: Any) -> Dict[str, Any]:
+        manual = self.manual(qq)
+        summary["manual"] = round(manual, 3)
+        if not manual:
+            return summary
+        base = float(summary.get("score") or DEFAULT_TRUST)
+        score = max(0.0, min(1.0, base + manual))
+        summary["base_score"] = round(base, 3)
+        summary["score"] = round(score, 3)
+        summary["band"] = trust_band(score)
+        summary["band_label"] = band_label(summary["band"])
+        source = str(summary.get("source") or "default")
+        summary["source"] = source if source.endswith("+manual") else f"{source}+manual"
+        return summary
+
+    def _index(self) -> List[str]:
+        raw = self.plugin.sqlite.get_kv("trust_manual_index", [])
+        if not isinstance(raw, list):
+            return []
+        return [str(x) for x in raw if str(x).strip()]
+
+    def _index_add(self, qq: str) -> None:
+        items = self._index()
+        if qq not in items:
+            items.append(qq)
+            self.plugin.sqlite.set_kv("trust_manual_index", items[-200:])
+
+    def manual_rows(self) -> List[Dict[str, Any]]:
+        rows = []
+        for qq in self._index():
+            manual = self.manual(qq)
+            if not manual:
+                continue
+            cached = self.cached(qq)
+            score = cached.get("score") if cached.get("source") != "uncached" else None
+            rows.append({"qq": qq, "manual": round(manual, 3), "score": score, "band": cached.get("band_label")})
+        return rows
+
+    async def adjust(self, qq: Any, delta: float) -> Dict[str, Any]:
+        """Add a manual offset for one QQ (clamped to a +/-1 range) and refresh."""
+        account = str(qq or "").strip()
+        if not account:
+            raise ValueError("缺少 QQ 号")
+        current = self.manual(account)
+        try:
+            wanted = float(delta)
+        except (TypeError, ValueError):
+            wanted = 0.0
+        value = max(-1.0, min(1.0, round(current + wanted, 3)))
+        self.plugin.sqlite.set_kv(self._manual_key(account), value)
+        if value:
+            self._index_add(account)
+        return await self.fetch(account)
+
     # -- reads -------------------------------------------------------------
     async def fetch(self, qq: Any) -> Dict[str, Any]:
         if not qq:
@@ -122,6 +189,7 @@ class TrustService:
         except Exception:  # noqa: BLE001 - mainline absence must never break a reply
             return _default_summary("unreachable")
         summary = effective_trust(profile if isinstance(profile, dict) else {})
+        summary = self._apply_manual(summary, qq)
         summary["account"] = account
         summary["ts"] = time.time()
         self._cache[str(qq)] = summary

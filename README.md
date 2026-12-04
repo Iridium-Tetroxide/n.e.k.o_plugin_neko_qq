@@ -40,4 +40,4 @@ uv run neko-plugin build neko_qq --out neko_qq.neko-plugin
 ## 许可
 
 MIT License，见 [LICENSE](LICENSE)。Copyright (c) 2026 Iridium。
-- **主线信任度**：从 N.E.K.O 主线的信任档案读取只读汇总，回复策略以信任度为主、好感度为辅；低信任自动收敛语气，好感度降级仍然保留。
+- **主线信任度**（可手动增减指定 QQ 的本地偏移，不写回主线；依赖度同样可手动增减）：从 N.E.K.O 主线的信任档案读取只读汇总，回复策略以信任度为主、好感度为辅；低信任自动收敛语气，好感度降级仍然保留。

@@ -133,6 +133,18 @@ class DependencyService:
     def add(self, qq: Any, delta: float) -> float:
         return self.set(qq, self.get(qq) + float(delta))
 
+    def set_manual(self, qq: Any, value: float) -> float:
+        """Manual UI edit: change the score only, never queue a model warning."""
+        score = max(0.0, float(value))
+        data = self._raw(qq)
+        data["score"] = round(score, 2)
+        data["updated"] = time.time()
+        # A hand edit is not a detected dependence event: clear any pending
+        # severe-injection flag so the next chat message is not ambushed.
+        data["pending"] = False
+        self._save(qq, data)
+        return score
+
     async def add_direct(
         self,
         qq: Any,
