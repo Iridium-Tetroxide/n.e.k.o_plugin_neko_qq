@@ -374,10 +374,7 @@ class QQBot:
                     )
                     if self.plugin.behavior.should_remind_emotional(qq):
                         reminder = self.plugin.behavior.emotional_reminder_text()
-                        if is_group:
-                            await self.plugin.onebot.send_group(chat_id, reminder)
-                        else:
-                            await self.plugin.onebot.send_private(qq, reminder)
+                        await self.plugin.onebot.send_private(qq, reminder)
                         self.plugin.behavior.mark_emotional_reminded(qq)
             except Exception as exc:  # noqa: BLE001 - guard must never break replies
                 if self.plugin.logger:

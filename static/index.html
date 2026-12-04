@@ -246,7 +246,7 @@
           </div>
           <div class="card" style="margin-top:12px;background:var(--panel-2)">
             <h3>情感依赖倾向</h3>
-            <p class="hint">识别到“只有你/永远陪着我/离不开你”等排他依赖时，不等模型给 <code>&lt;dependency&gt;</code>，直接计入依赖度并在对话里提醒一次。内置规则“严禁情感依赖倾向”可以在下面的规则列表里查看或删除。</p>
+            <p class="hint">识别到“离不开你/永远陪着我/别离开我”等明确的排他依赖时，不等模型给 <code>&lt;dependency&gt;</code>，直接计入依赖度并私聊该用户提醒一次（群里不会公开发）。内置规则“严禁情感依赖倾向”可以在下面的规则列表里查看或删除。</p>
             <label class="switch"><input type="checkbox" data-path="behavior.emotional_guard.enabled"><span class="track"></span><b>启用情感依赖识别</b></label>
             <div class="grid two" style="margin-top:10px">
               <label class="field"><span>每次直接增加的依赖度</span><input type="number" min="0" data-path="behavior.emotional_guard.increment"></label>
