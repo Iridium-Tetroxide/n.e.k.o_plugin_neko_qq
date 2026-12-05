@@ -475,15 +475,14 @@
     box.innerHTML = '';
     box.appendChild(table);
     const footer = document.createElement('div');
-    footer.className = 'row';
+    footer.className = 'row list-footer';
     footer.style.marginTop = '8px';
-    if (rows.length > trustVisible) {
-      const more = document.createElement('button');
-      more.className = 'btn small';
-      more.dataset.act = 'trust-more';
-      more.textContent = '继续展开';
-      footer.appendChild(more);
-    }
+    const more = document.createElement('button');
+    more.className = 'btn small';
+    more.dataset.act = 'trust-more';
+    more.textContent = '继续展开（+' + Math.min(10, Math.max(0, rows.length - trustVisible)) + '）';
+    more.disabled = rows.length <= trustVisible;
+    footer.appendChild(more);
     const fold = document.createElement('button');
     fold.className = 'btn small ghost';
     fold.dataset.act = 'trust-toggle';
@@ -507,7 +506,7 @@
     const table = document.createElement('table');
     table.innerHTML = '<thead><tr><th>QQ</th><th>昵称</th><th>好感度</th><th>信任度</th><th>综合分</th><th>档位</th><th>回复策略</th><th>上限</th><th>锁定</th><th>今日变化</th><th>更新时间</th><th></th></tr></thead>';
     const tbody = document.createElement('tbody');
-    rows.slice(0, trustVisible).forEach((row) => {
+    rows.slice(0, favorVisible).forEach((row) => {
       const tr = document.createElement('tr');
       const value = Math.round((Number(row.value) || 0) * 10) / 10;
       const gain = Number(row.daily_gain) || 0;
@@ -532,15 +531,14 @@
     box.innerHTML = '';
     box.appendChild(table);
     const footer = document.createElement('div');
-    footer.className = 'row';
+    footer.className = 'row list-footer';
     footer.style.marginTop = '8px';
-    if (rows.length > favorVisible) {
-      const more = document.createElement('button');
-      more.className = 'btn small';
-      more.dataset.act = 'favors-more';
-      more.textContent = '继续展开';
-      footer.appendChild(more);
-    }
+    const more = document.createElement('button');
+    more.className = 'btn small';
+    more.dataset.act = 'favors-more';
+    more.textContent = '继续展开（+' + Math.min(10, Math.max(0, rows.length - favorVisible)) + '）';
+    more.disabled = rows.length <= favorVisible;
+    footer.appendChild(more);
     const fold = document.createElement('button');
     fold.className = 'btn small ghost';
     fold.dataset.act = 'favors-toggle';
@@ -1580,15 +1578,18 @@
       </div>`).join('');
     if (all.length > 20) {
       const footer = document.createElement('div');
-      footer.className = 'row';
+      footer.className = 'row list-footer';
       footer.style.marginTop = '10px';
-      if (all.length > memoryVisible) {
-        const more = document.createElement('button');
-        more.className = 'btn small';
-        more.dataset.act = 'mem-more';
-        more.textContent = '继续展开';
-        footer.appendChild(more);
-      }
+      const status = document.createElement('span');
+      status.className = 'muted';
+      status.textContent = '已展开 ' + Math.min(memoryVisible, all.length) + ' / ' + all.length + ' 条';
+      footer.appendChild(status);
+      const more = document.createElement('button');
+      more.className = 'btn small';
+      more.dataset.act = 'mem-more';
+      more.textContent = '继续展开（+' + Math.min(20, Math.max(0, all.length - memoryVisible)) + '）';
+      more.disabled = all.length <= memoryVisible;
+      footer.appendChild(more);
       if (memoryVisible > 20) {
         const fold = document.createElement('button');
         fold.className = 'btn small ghost';
