@@ -559,7 +559,7 @@
 
         <div class="card">
           <h3>主线信任度</h3>
-          <p class="hint">从 N.E.K.O 主线的信任档案读取（只读汇总，不写回）。回复策略以信任度为主、好感度为辅；低信任时会自动收敛语气。</p>
+          <p class="hint">从 N.E.K.O 主线的信任档案读取（只读汇总，不写回）。回复策略以信任度为主、好感度为辅；低信任时会自动收敛语气。新账号第一次私聊或群里艾特 bot 时会自动登记为默认 0.50；主人账号默认满格 1.00。</p>
           <div class="grid">
             <label class="switch"><input type="checkbox" data-path="trust.enabled"><span class="track"></span><b>启用主线信任度</b></label>
             <label class="field"><span>信任权重（0-1）</span><input type="number" min="0" max="1" step="0.05" data-path="trust.weight"></label>
@@ -575,6 +575,7 @@
             <button class="btn small" data-act="trust-adjust">增减信任度</button>
           </div>
           <p class="hint">手动增减只在本插件内生效，用于修正主线暂时读不到或判断偏差，不写回主线信任档案。</p>
+          <div id="trust-rows" style="margin-top:12px"></div>
         </div>
 
         <div class="card">
@@ -588,6 +589,9 @@
             <label class="field"><span>最大值</span><input type="number" data-path="favor.max"></label>
             <label class="field"><span>单次最多变化（±）</span><input type="number" data-path="favor.max_step"></label>
             <label class="field"><span>每天每方向上限</span><input type="number" data-path="favor.daily_limit"></label>
+            <label class="field"><span>低信任段好感上限</span><input type="number" data-path="favor.trust_caps.low"></label>
+            <label class="field"><span>中信任段好感上限</span><input type="number" data-path="favor.trust_caps.medium"></label>
+            <label class="field"><span>高信任段好感上限</span><input type="number" data-path="favor.trust_caps.high"></label>
           </div>
           <p class="hint" style="margin-top:10px">每天上限：30 表示今天最多 +30、最多 -30；0 = 不限，-1 = 今天完全不变。手动在列表里改数字不受这个限制。</p>
           <div class="stage-editor">

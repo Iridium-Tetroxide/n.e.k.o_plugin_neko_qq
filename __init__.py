@@ -254,11 +254,18 @@ class NekoQQPlugin(NekoPluginBase):
         rows = self.favor.list(80)
         for row in rows:
             try:
-                summary = self.trust.cached(row.get("qq"))
+                qq = row.get("qq")
+                if self.trust.is_owner(qq):
+                    summary = {"score": 1.0, "band": "high", "band_label": "高信任",
+                               "source": "owner", "owner": True, "manual": 0.0}
+                else:
+                    summary = self.trust.cached(qq)
                 row["trust"] = summary.get("score")
                 row["trust_band"] = summary.get("band_label")
                 row["trust_source"] = summary.get("source")
                 row["trust_manual"] = summary.get("manual") or 0
+                row["trust_owner"] = bool(summary.get("owner"))
+                row["favor_cap"] = self.favor.cap_for(row.get("qq"))
             except Exception:  # noqa: BLE001
                 row["trust"] = None
                 row["trust_band"] = ""
@@ -303,6 +310,7 @@ class NekoQQPlugin(NekoPluginBase):
                 "weight": self.trust.weight(),
                 "cached": self.trust.cached_all(),
                 "manual": self.trust.manual_rows(),
+                "accounts": self.trust.accounts(),
             },
             "rules": self.behavior.rules(),
             "blacklist": {
@@ -858,7 +866,9 @@ class NekoQQPlugin(NekoPluginBase):
     async def trust_refresh(self, qq: str = "", **_):
         try:
             if str(qq or "").strip():
-                row = await self.trust.fetch(str(qq).strip())
+                account = str(qq).strip()
+                await self.trust.activate(account)
+                row = await self.trust.fetch(account)
                 return Ok({"ok": True, "profiles": [row]})
             rows = await self.trust.snapshot()
             return Ok({"ok": True, "profiles": rows})

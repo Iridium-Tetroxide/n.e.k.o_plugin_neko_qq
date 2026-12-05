@@ -181,11 +181,49 @@ class FavorService:
                 self.plugin.sqlite.set_favor(qq, value)
         return value
 
+    def trust_caps(self) -> Dict[str, float]:
+        raw = self.plugin.cfg.get("favor.trust_caps", {}) or {}
+        caps = {}
+        for band in ("low", "medium", "high"):
+            try:
+                caps[band] = float(raw.get(band, 100))
+            except (TypeError, ValueError, AttributeError):
+                caps[band] = 100.0
+        return caps
+
+    def cap_for(self, qq: Any) -> float:
+        """Upper favor bound for the speaker's current trust band."""
+        low, high = self._limits()
+        try:
+            row = self.plugin.trust.cached(qq) if getattr(self.plugin, "trust", None) else {}
+        except Exception:  # noqa: BLE001
+            row = {}
+        if isinstance(row, dict) and row.get("owner"):
+            return high
+        try:
+            if self.plugin.trust is not None and self.plugin.trust.is_owner(qq):
+                return high
+        except Exception:  # noqa: BLE001
+            pass
+        band = str((row or {}).get("band") or "medium")
+        cap = self.trust_caps().get(band, high)
+        return clamp(cap, low, high)
+
     def set(self, qq: Any, value: float) -> float:
         low, high = self._limits()
+        high = min(high, self.cap_for(qq))
         value = clamp(float(value), low, high)
         self.plugin.sqlite.set_favor(qq, value)
         return value
+
+    def enforce_cap(self, qq: Any) -> float:
+        """Clamp an existing favor value down to the current trust cap."""
+        current = self.get(qq)
+        cap = self.cap_for(qq)
+        if current > cap:
+            self.set(qq, cap)
+            return cap
+        return current
 
     def add(self, qq: Any, delta: float) -> float:
         return self.set(qq, self.get(qq) + float(delta))
@@ -288,6 +326,7 @@ class FavorService:
                 step = max(step, -remaining)
 
         low, high = self._limits()
+        high = min(high, self.cap_for(qq))
         before = self.get(qq)
         after = clamp(before + step, low, high)
         applied = round(after - before, 2)

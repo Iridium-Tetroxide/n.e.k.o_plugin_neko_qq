@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional
 import aiohttp
 
 DEFAULT_TRUST = 0.5
+OWNER_TRUST = 1.0
 BAND_HIGH = 0.75
 BAND_MEDIUM = 0.45
 ACTIVITY_WEIGHT = 0.02
@@ -53,7 +54,7 @@ def effective_trust(profile: Dict[str, Any]) -> Dict[str, Any]:
     loaded = profile.get("loaded", True)
     if pending or loaded is False:
         score = default
-        source = "pending" if pending else "unavailable"
+        source = "default" if pending else "unavailable"
     else:
         score = max(0.0, min(1.0, default + adjustment + bonus))
         source = "mainline" if known else "default"
@@ -103,6 +104,180 @@ class TrustService:
 
     def _api(self) -> str:
         return str(self.plugin.cfg.get("trust.api", "") or "http://127.0.0.1:48912/internal/trust/profile")
+
+    def _register_api(self) -> str:
+        return str(
+            self.plugin.cfg.get("trust.register_api", "")
+            or "http://127.0.0.1:48912/internal/trust/register"
+        )
+
+    def owner_qq(self) -> str:
+        return str(self.plugin.cfg.get("access.owner_qq", "") or "").strip()
+
+    def is_owner(self, qq: Any) -> bool:
+        owner = self.owner_qq()
+        return bool(owner) and str(qq or "").strip() == owner
+
+    # -- local registry ----------------------------------------------------
+    def _registry(self) -> List[Dict[str, Any]]:
+        raw = self.plugin.sqlite.get_kv("trust_accounts", [])
+        if not isinstance(raw, list):
+            return []
+        out = []
+        for item in raw:
+            if isinstance(item, dict) and item.get("qq"):
+                out.append(item)
+        return out
+
+    def _registry_upsert(self, qq: Any, name: str = "", owner: bool = False) -> None:
+        account = str(qq or "").strip()
+        if not account:
+            return
+        rows = self._registry()
+        found = None
+        for item in rows:
+            if str(item.get("qq")) == account:
+                found = item
+                break
+        if found is None:
+            found = {"qq": account, "created": time.time()}
+            rows.append(found)
+        if name:
+            found["name"] = str(name)[:80]
+        found["owner"] = bool(owner)
+        found["last_seen"] = time.time()
+        rows = rows[-200:]
+        self.plugin.sqlite.set_kv("trust_accounts", rows)
+
+    def _owner_summary(self, qq: Any) -> Dict[str, Any]:
+        summary = {
+            "score": OWNER_TRUST,
+            "band": "high",
+            "band_label": band_label("high"),
+            "source": "owner",
+            "known": True,
+            "adjustment": 0.0,
+            "activity": 0,
+            "owner": True,
+            "account": f"qq:{qq}",
+            "ts": time.time(),
+        }
+        return self._apply_manual(summary, qq)
+
+    async def _profile(self, qq: Any) -> Optional[Dict[str, Any]]:
+        account = f"qq:{qq}"
+        try:
+            timeout = aiohttp.ClientTimeout(total=3)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(self._api(), params={"account_id": account}) as resp:
+                    if resp.status != 200:
+                        return None
+                    data = await resp.json()
+                    return data if isinstance(data, dict) else None
+        except Exception:  # noqa: BLE001 - mainline absence must never break a reply
+            return None
+
+    async def _register(self, qq: Any, name: str, owner: bool) -> bool:
+        payload = {"account_id": f"qq:{qq}"}
+        try:
+            timeout = aiohttp.ClientTimeout(total=4)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post(self._register_api(), json=payload) as resp:
+                    return 200 <= resp.status < 300
+        except Exception:  # noqa: BLE001
+            return False
+
+    async def _register_and_refresh(self, qq: Any, name: str) -> None:
+        """Best-effort mainline registration; never raises into the message loop."""
+        try:
+            profile = await self._profile(qq)
+            pending = not profile or not profile.get("known") or profile.get("barrier_pending")
+            if pending:
+                await self._register(qq, name, False)
+                profile = await self._profile(qq)
+            if not profile:
+                return
+            summary = effective_trust(profile)
+            summary = self._apply_manual(summary, qq)
+            summary["account"] = f"qq:{qq}"
+            summary["ts"] = time.time()
+            self._cache[str(qq)] = summary
+            self._registry_upsert(qq, name, False)
+            try:
+                self.plugin.favor.enforce_cap(qq)
+            except Exception:  # noqa: BLE001 - cap enforcement is best effort
+                pass
+        except Exception:  # noqa: BLE001
+            if getattr(self.plugin, "logger", None):
+                self.plugin.logger.warning("neko_qq: trust register failed for %s", qq, exc_info=True)
+
+    async def activate(self, qq: Any, name: str = "") -> Dict[str, Any]:
+        """Ensure an account has a visible trust record on first contact.
+
+        The record is local immediately (owner full / others default), while
+        mainline registration and profile refresh happen in the background so
+        the first reply is not delayed by the trust service.
+        """
+        account = str(qq or "").strip()
+        if not account or not self.enabled():
+            return _default_summary("disabled")
+        if self.is_owner(account):
+            summary = self._owner_summary(account)
+            summary["account"] = f"qq:{account}"
+            self._cache[account] = summary
+            self._registry_upsert(account, name or account, True)
+            return dict(summary)
+        cached = self.cached(account)
+        if cached.get("known"):
+            self._registry_upsert(account, name, False)
+            return cached
+        await self._register(account, name, False)
+        profile = await self._profile(account)
+        if profile:
+            summary = effective_trust(profile)
+            summary = self._apply_manual(summary, account)
+            summary["account"] = f"qq:{account}"
+            summary["ts"] = time.time()
+            self._cache[account] = summary
+            self._registry_upsert(account, name, False)
+            try:
+                self.plugin.favor.enforce_cap(account)
+            except Exception:  # noqa: BLE001
+                pass
+            return dict(summary)
+        summary = _default_summary("默认 0.50（新账号，等待主线登记）")
+        summary["account"] = f"qq:{account}"
+        summary["ts"] = time.time()
+        summary = self._apply_manual(summary, account)
+        self._cache[account] = summary
+        self._registry_upsert(account, name, False)
+        return dict(summary)
+
+    def accounts(self) -> List[Dict[str, Any]]:
+        rows = []
+        for item in self._registry():
+            account = str(item.get("qq"))
+            if not account:
+                continue
+            if self.is_owner(account):
+                cached = self.cached(account)
+                summary = cached if cached.get("source") == "owner" else self._owner_summary(account)
+            else:
+                summary = self.cached(account)
+                if summary.get("source") == "uncached":
+                    summary = _default_summary("默认 0.50（未读取）")
+            rows.append({
+                "qq": account,
+                "name": item.get("name") or "",
+                "owner": bool(item.get("owner")),
+                "score": summary.get("score"),
+                "band": summary.get("band_label"),
+                "source": summary.get("source"),
+                "manual": summary.get("manual", 0),
+                "known": bool(summary.get("known")),
+            })
+        rows.sort(key=lambda r: (not r["owner"], -(float(r["score"] or 0))))
+        return rows
 
     # -- manual offset -----------------------------------------------------
     def _manual_key(self, qq: Any) -> str:
@@ -177,29 +352,32 @@ class TrustService:
             return _default_summary("no-account")
         if not self.enabled():
             return _default_summary("disabled")
-        account = f"qq:{qq}"
-        url = self._api()
-        try:
-            timeout = aiohttp.ClientTimeout(total=3)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.get(url, params={"account_id": account}) as resp:
-                    if resp.status != 200:
-                        return _default_summary(f"http-{resp.status}")
-                    profile = await resp.json()
-        except Exception:  # noqa: BLE001 - mainline absence must never break a reply
-            return _default_summary("unreachable")
-        summary = effective_trust(profile if isinstance(profile, dict) else {})
+        account = str(qq)
+        if self.is_owner(account):
+            summary = self._owner_summary(account)
+            summary["account"] = f"qq:{account}"
+            self._cache[account] = summary
+            self._registry_upsert(account, account, True)
+            return dict(summary)
+        profile = await self._profile(account)
+        if profile is None:
+            summary = _default_summary("unreachable")
+        else:
+            summary = effective_trust(profile)
         summary = self._apply_manual(summary, qq)
-        summary["account"] = account
+        summary["account"] = f"qq:{account}"
         summary["ts"] = time.time()
-        self._cache[str(qq)] = summary
+        self._cache[account] = summary
         return summary
 
     def cached(self, qq: Any) -> Dict[str, Any]:
         row = self._cache.get(str(qq))
         if row and time.time() - float(row.get("ts") or 0) <= self._ttl():
             return dict(row)
-        return _default_summary("uncached")
+        summary = _default_summary("uncached")
+        summary = self._apply_manual(summary, qq)
+        summary["account"] = f"qq:{qq}"
+        return summary
 
     def cached_all(self) -> Dict[str, Dict[str, Any]]:
         now = time.time()
@@ -219,12 +397,16 @@ class TrustService:
     async def snapshot(self, qqs: Optional[List[Any]] = None) -> List[Dict[str, Any]]:
         if qqs is None:
             qqs = [row.get("qq") for row in self.plugin.favor.list(50)]
+            qqs += [row.get("qq") for row in self._registry()]
+        seen = set()
         out = []
-        for qq in qqs[:50]:
-            if not qq:
+        for qq in qqs[:60]:
+            account = str(qq or "").strip()
+            if not account or account in seen:
                 continue
-            row = await self.fetch(qq)
-            row["qq"] = str(qq)
+            seen.add(account)
+            row = await self.get(account)
+            row["qq"] = account
             out.append(row)
         return out
 

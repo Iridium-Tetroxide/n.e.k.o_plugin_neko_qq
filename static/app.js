@@ -422,10 +422,54 @@
   // ---------------------------------------------------------------- favors
   function trustText(row) {
     const manual = Number(row.trust_manual) || 0;
-    if (row.trust == null || !row.trust_source) return '—';
-    if (!manual && (row.trust_source === 'uncached' || row.trust_source === 'unreachable' || row.trust_source === 'pending')) return '—';
+    const source = String(row.trust_source || '');
+    if (row.trust == null || !source || source === 'uncached') return '—';
     const score = Math.round((Number(row.trust) || 0) * 100);
-    return score + '% ' + (row.trust_band || '') + (manual ? '（手动 ' + (manual > 0 ? '+' : '') + manual.toFixed(2) + '）' : '');
+    let note = '';
+    if (row.trust_owner || source === 'owner') note = '（主人 · 满格）';
+    else if (source.indexOf('默认') === 0 || source === 'default') note = '（默认）';
+    else if (source === 'pending') note = '（默认）';
+    else if (source === 'unreachable') note = '（主线暂不可用）';
+    else if (manual) note = '（手动 ' + (manual > 0 ? '+' : '') + manual.toFixed(2) + '）';
+    return score + '% ' + (row.trust_band || '') + note;
+  }
+
+  function renderTrustRows() {
+    const box = $('#trust-rows');
+    if (!box) return;
+    const rows = (S && S.trust && S.trust.accounts) || [];
+    if (!rows.length) {
+      box.innerHTML = '<div class="muted">还没有信任记录。私聊 bot 或在群里艾特它一次，就会自动登记。</div>';
+      return;
+    }
+    const caps = (S && S.config && S.config.favor && S.config.favor.trust_caps) || {};
+    const table = document.createElement('table');
+    table.innerHTML = '<thead><tr><th>QQ</th><th>昵称</th><th>信任度</th><th>来源</th><th>好感上限</th><th></th></tr></thead>';
+    const tbody = document.createElement('tbody');
+    rows.forEach((row) => {
+      const tr = document.createElement('tr');
+      const score = Math.round((Number(row.score) || 0) * 100);
+      const band = row.band || '';
+      const cap = row.owner ? (caps.high != null ? caps.high : 100)
+        : (band.indexOf('高') === 0 ? (caps.high != null ? caps.high : 100)
+          : band.indexOf('低') === 0 ? (caps.low != null ? caps.low : 40)
+            : (caps.medium != null ? caps.medium : 70));
+      let source = '默认';
+      if (row.owner || row.source === 'owner') source = '主人 · 满格';
+      else if (String(row.source || '').indexOf('mainline') === 0) source = '主线';
+      else if (String(row.source || '').indexOf('默认') === 0) source = '默认';
+      tr.innerHTML = `
+        <td class="mono">${esc(row.qq)}</td>
+        <td>${esc(row.name || '—')}</td>
+        <td>${score}% <span class="muted">${esc(band)}</span></td>
+        <td class="muted">${esc(source)}</td>
+        <td>${esc(cap)}</td>
+        <td><button class="btn small" data-act="trust-row-edit" data-qq="${esc(row.qq)}">修改</button></td>`;
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    box.innerHTML = '';
+    box.appendChild(table);
   }
 
   function renderFavors() {
@@ -437,7 +481,7 @@
       return;
     }
     const table = document.createElement('table');
-    table.innerHTML = '<thead><tr><th>QQ</th><th>昵称</th><th>好感度</th><th>信任度</th><th>锁定</th><th>状态</th><th>今日变化</th><th>更新时间</th><th></th></tr></thead>';
+    table.innerHTML = '<thead><tr><th>QQ</th><th>昵称</th><th>好感度</th><th>信任度</th><th>上限</th><th>锁定</th><th>状态</th><th>今日变化</th><th>更新时间</th><th></th></tr></thead>';
     const tbody = document.createElement('tbody');
     rows.forEach((row) => {
       const tr = document.createElement('tr');
@@ -450,6 +494,7 @@
         <td>${esc(row.name || '—')}</td>
         <td><input type="number" step="0.1" style="width:90px" value="${esc(value)}"></td>
         <td class="muted">${esc(trustText(row))}</td>
+        <td class="muted">${esc(row.favor_cap != null ? Math.round(row.favor_cap) : '—')}</td>
         <td><button class="btn small ${row.locked ? 'active' : ''}" data-act="favor-lock" data-qq="${esc(row.qq)}" data-locked="${row.locked ? '1' : '0'}">${row.locked ? '已锁定' : '锁定'}</button></td>
         <td>${esc(row.band || '')}</td>
         <td class="muted">${esc(dailyText)}</td>
@@ -1079,6 +1124,7 @@
       renderBlacklist();
       renderStatus();
       renderFavors();
+      renderTrustRows();
       renderDependencies();
       if (S && S.trust) {
         const cached = Object.keys(S.trust.cached || {}).length;
@@ -1148,6 +1194,7 @@
       renderRules();
       renderBlacklist();
       renderFavors();
+      renderTrustRows();
       renderDependencies();
       renderStatus();
       setSaveStatus('已恢复默认');
@@ -2091,6 +2138,7 @@
         'mood-set': actMoodSet,
         'favor-add': actFavorAdd,
         'trust-adjust': actTrustAdjust,
+        'trust-row-edit': () => { const qq = button.dataset.qq || ''; const q = $('#trust-qq'); if (q) { q.value = qq; q.focus(); } const d = $('#trust-delta'); if (d) d.focus(); },
         'dependency-add': actDependencyAdd,
         'favor-stage-save': actFavorStageSave,
         'favor-stage-reset': actFavorStageReset,

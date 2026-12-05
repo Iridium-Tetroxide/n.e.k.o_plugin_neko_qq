@@ -345,6 +345,11 @@ class QQBot:
             self.plugin.behavior.remember_name(qq, name)
         except Exception:  # noqa: BLE001 - naming is cosmetic
             pass
+        try:
+            # First contact activates a visible trust record (owner full).
+            await self.plugin.trust.activate(qq, name)
+        except Exception:  # noqa: BLE001 - trust activation must never block messaging
+            pass
         if self.plugin.behavior.is_blocked(qq):
             # 小黑屋：这个账号的消息在进入模型之前就被丢弃。
             self.stats["blocked"] += 1

@@ -46,6 +46,7 @@ DEFAULTS: Dict[str, Any] = {
         "weight": 0.7,
         "cache_ttl": 30,
         "api": "http://127.0.0.1:48912/internal/trust/profile",
+        "register_api": "http://127.0.0.1:48912/internal/identity/accounts/ensure",
     },
     "persona": {
         "name": "",
@@ -185,6 +186,7 @@ DEFAULTS: Dict[str, Any] = {
         "bot_decides": True,
         "max_step": 5,
         "daily_limit": 30,
+        "trust_caps": {"low": 40, "medium": 70, "high": 100},
         "stage_rules": (
             "【非常反感】拒绝一切亲近：不接亲密称呼、不抱、不撒娇，只保持礼貌和距离；对方越界时明确拒绝，并用 <favor> 扣分。\n"
             "【不太喜欢】客气但疏远：可以正常聊天，不接受抱抱、贴贴、亲密称呼；越界时提醒并小幅扣分。\n"
