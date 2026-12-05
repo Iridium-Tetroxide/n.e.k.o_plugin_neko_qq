@@ -379,50 +379,65 @@ class FavorService:
             return "有好感"
         return "很喜欢"
 
+    def composite_weights(self) -> tuple:
+        fw = float(self.plugin.cfg.get("favor.composite_favor_weight", 0.3) or 0.3)
+        tw = float(self.plugin.cfg.get("favor.composite_trust_weight", 0.7) or 0.7)
+        total = fw + tw
+        if total <= 0:
+            return 0.3, 0.7
+        return fw / total, tw / total
+
+    def composite(self, qq: Any, trust: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Composite reply score: favor*0.3 + trust*100*0.7, clamped to 0..100."""
+        value = float(self.get(qq) or 0.0)
+        trust_score = float((trust or {}).get("score", 0.5) or 0.0)
+        trust_score = max(0.0, min(1.0, trust_score))
+        fw, tw = self.composite_weights()
+        raw = value * fw + trust_score * 100.0 * tw
+        score = max(0.0, min(100.0, raw))
+        return {
+            "score": round(score, 1),
+            "band": self.composite_band(score),
+            "favor": round(value, 1),
+            "trust": round(trust_score, 3),
+            "favor_weight": fw,
+            "trust_weight": tw,
+        }
+
+    @staticmethod
+    def composite_band(score: float) -> str:
+        if score < 20:
+            return "非常反感"
+        if score < 40:
+            return "不太喜欢"
+        if score < 60:
+            return "普通"
+        if score < 80:
+            return "有好感"
+        return "很喜欢"
+
     def tone(self, qq: Any, trust: Optional[Dict[str, Any]] = None) -> str:
         value = self.get(qq)
         favor_band = self.band(qq)
-        if not trust:
-            guidance = {
-                "非常反感": "你对这个人明显不耐烦，回复要短、冷淡，不要主动延展话题，也不要撒娇。",
-                "不太喜欢": "你对这个人有点疏离，语气平淡客气，不主动开玩笑。",
-                "普通": "你对这个人的态度是普通朋友，自然、礼貌、偶尔搭话。",
-                "有好感": "你对这个人有好感，语气更柔和亲近，愿意多聊两句，可以有一点小关心。",
-                "很喜欢": "你很喜欢这个人，语气亲昵、黏人一点，会主动关心、撒娇或用昵称。",
-            }[favor_band]
-            return f"【对当前说话人的好感度】{value:.0f}（{favor_band}）。{guidance}{self.budget_note(qq)}"
-
-        # Trust is the primary strategy; favorability only shades the tone.
-        # The piecewise favor signal keeps the original five bands meaningful
-        # after the 0.7/0.3 blend.
-        favor_signal = { "非常反感": 0.10, "不太喜欢": 0.25, "普通": 0.45, "有好感": 0.70, "很喜欢": 0.90 }[favor_band]
-        weight = float(trust.get("weight") or 0.7) if isinstance(trust, dict) else 0.7
-        weight = max(0.0, min(1.0, weight))
-        score = float(trust.get("score", 0.5))
-        effective = favor_signal * (1.0 - weight) + score * weight
-        # 好感度降级保留：明确的反感/不喜欢不能被高信任直接抹平。
-        if favor_band == "非常反感":
-            effective = min(effective, 0.10)
-        elif favor_band == "不太喜欢":
-            effective = min(effective, 0.28)
-        if effective < 0.30:
-            combined = "不太喜欢"
-        elif effective < 0.50:
-            combined = "普通"
-        elif effective < 0.70:
-            combined = "有好感"
-        else:
-            combined = "很喜欢"
+        info = self.composite(qq, trust)
+        score = info["score"]
+        composite = info["band"]
         guidance = {
-            "不太喜欢": "综合语气偏疏离：礼貌、简短、克制，不主动延展话题，也不撒娇。",
-            "普通": "综合语气是普通朋友：自然、礼貌、偶尔搭话，先观察再亲近。",
-            "有好感": "综合语气偏亲近：柔和一些，愿意多聊两句，可以有一点小关心。",
-            "很喜欢": "综合语气亲近：语气亲昵一点，可以主动关心或用昵称，但不越界。",
-        }[combined]
+            "非常反感": "你对这个人明显不耐烦：回复要短、冷淡，不主动延展话题，也不撒娇。",
+            "不太喜欢": "你对这个人有点疏离：语气平淡客气，不主动开玩笑。",
+            "普通": "你对这个人的态度是普通朋友：自然、礼貌、偶尔搭话，先观察再亲近。",
+            "有好感": "你对这个人有好感：语气更柔和亲近，愿意多聊两句，可以有一点小关心。",
+            "很喜欢": "你很喜欢这个人：语气亲昵、黏人一点，会主动关心、撒娇或用昵称。",
+        }[composite]
+        trust_score = info["trust"]
+        trust_label = (trust or {}).get("band_label") or (trust or {}).get("band") or "默认"
+        source = (trust or {}).get("source") or "default"
+        source_note = "（默认信任）" if source in ("default", "unreachable") else ""
         return (
             f"【对当前说话人的好感度】{value:.0f}（{favor_band}）。\n"
-            f"【主线信任度】{score:.2f}/1.00（{trust.get('band_label', trust.get('band', '未知'))}）。\n"
-            f"【综合语气·信任优先】{combined}。{guidance}{self.budget_note(qq)}"
+            f"【主线信任度】{trust_score:.2f}/1.00（{trust_label}）{source_note}。\n"
+            f"【综合得分】{score:.1f}/100（好感度×{info['favor_weight']:.1f} + 信任度×100×{info['trust_weight']:.1f}）。\n"
+            f"【回复策略·综合分】{composite}。{guidance}{self.budget_note(qq)}"
         )
 
     def stage_block(self, qq: Any) -> str:

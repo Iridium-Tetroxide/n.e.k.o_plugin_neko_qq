@@ -266,6 +266,9 @@ class NekoQQPlugin(NekoPluginBase):
                 row["trust_manual"] = summary.get("manual") or 0
                 row["trust_owner"] = bool(summary.get("owner"))
                 row["favor_cap"] = self.favor.cap_for(row.get("qq"))
+                info = self.favor.composite(qq, summary)
+                row["composite"] = info["score"]
+                row["composite_band"] = info["band"]
             except Exception:  # noqa: BLE001
                 row["trust"] = None
                 row["trust_band"] = ""

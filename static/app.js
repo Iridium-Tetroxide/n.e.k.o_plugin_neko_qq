@@ -481,7 +481,7 @@
       return;
     }
     const table = document.createElement('table');
-    table.innerHTML = '<thead><tr><th>QQ</th><th>昵称</th><th>好感度</th><th>信任度</th><th>上限</th><th>锁定</th><th>状态</th><th>今日变化</th><th>更新时间</th><th></th></tr></thead>';
+    table.innerHTML = '<thead><tr><th>QQ</th><th>昵称</th><th>好感度</th><th>信任度</th><th>综合分</th><th>上限</th><th>锁定</th><th>状态</th><th>今日变化</th><th>更新时间</th><th></th></tr></thead>';
     const tbody = document.createElement('tbody');
     rows.forEach((row) => {
       const tr = document.createElement('tr');
@@ -494,6 +494,7 @@
         <td>${esc(row.name || '—')}</td>
         <td><input type="number" step="0.1" style="width:90px" value="${esc(value)}"></td>
         <td class="muted">${esc(trustText(row))}</td>
+        <td>${row.composite != null ? esc(Math.round(row.composite)) : '—'} <span class="muted">${esc(row.composite_band || '')}</span></td>
         <td class="muted">${esc(row.favor_cap != null ? Math.round(row.favor_cap) : '—')}</td>
         <td><button class="btn small ${row.locked ? 'active' : ''}" data-act="favor-lock" data-qq="${esc(row.qq)}" data-locked="${row.locked ? '1' : '0'}">${row.locked ? '已锁定' : '锁定'}</button></td>
         <td>${esc(row.band || '')}</td>
