@@ -570,11 +570,12 @@
             <span class="muted" id="trust-status">尚未读取</span>
           </div>
           <div class="row" style="margin-top:10px">
-            <input id="trust-qq" type="text" placeholder="QQ 号" style="width:170px">
-            <input id="trust-delta" type="number" step="0.05" placeholder="增减，例如 0.1 或 -0.1" style="width:200px">
-            <button class="btn small" data-act="trust-adjust">增减信任度</button>
+            <input id="trust-lookup-qq" type="text" placeholder="输入 QQ 号后查询" style="width:190px">
+            <button class="btn small" data-act="trust-lookup">查询</button>
+            <button class="btn small" data-act="trust-lookup-clear">清除</button>
           </div>
-          <p class="hint">手动增减只在本插件内生效，用于修正主线暂时读不到或判断偏差，不写回主线信任档案。</p>
+          <div id="trust-lookup-result" style="margin-top:10px"></div>
+          <p class="hint">手动增减只在本插件内生效，用于修正主线暂时读不到或判断偏差，不写回主线信任档案。只保留最近一次查询。</p>
           <div id="trust-rows" style="margin-top:12px"></div>
         </div>
 
@@ -595,8 +596,9 @@
           </div>
           <p class="hint" style="margin-top:10px">每天上限：30 表示今天最多 +30、最多 -30；0 = 不限，-1 = 今天完全不变。手动在列表里改数字不受这个限制。</p>
           <div class="stage-editor">
-            <h4 style="margin:16px 0 6px">各阶段的相处要求</h4>
-            <p class="hint">下面这段会原样放进模型提示词，用来规定每个好感阶段能接受什么、越界怎么反应。可以直接改，改完点「保存这段要求」；点「恢复默认」会换回内置文案并立即保存。</p>
+            <h4 style="margin:16px 0 6px">综合分各档相处要求</h4>
+            <p class="hint">下面这段会原样放进模型提示词，按综合分的七个档位规定能接受什么、越界怎么反应。综合分档位优先于好感阶段。可以直接改，改完点「保存这段要求」；点「恢复默认」会换回内置文案并立即保存。</p>
+              <p class="hint" id="composite-formula"><b>综合分 = 好感度 × 0.3 + 信任度 × 100 × 0.7</b></p>
             <textarea id="favor-stage-rules" data-path="favor.stage_rules" rows="11" spellcheck="false"></textarea>
             <div class="row" style="margin-top:10px">
               <button class="btn" data-act="favor-stage-save">保存这段要求</button>
@@ -609,11 +611,12 @@
           <h3>好感度列表</h3>
           <p class="hint">直接改数字后点该行的「保存」。也可以手动给一个 QQ 增加好感度。</p>
           <div class="row" style="margin-bottom:10px">
-            <input id="favor-qq" type="text" placeholder="QQ 号" style="width:170px">
-            <input id="favor-delta" type="number" placeholder="增减值，例如 10" style="width:170px">
-            <button class="btn small" data-act="favor-add">增减</button>
+            <input id="favor-lookup-qq" type="text" placeholder="输入 QQ 号后查询" style="width:190px">
+            <button class="btn small" data-act="favor-lookup">查询</button>
+            <button class="btn small" data-act="favor-lookup-clear">清除</button>
             <button class="btn small" data-act="favors-refresh">刷新列表</button>
           </div>
+          <div id="favor-lookup-result" style="margin-bottom:10px"></div>
           <div id="favors-rows"></div>
         </div>
       </section>
@@ -645,10 +648,11 @@
           <h3>依赖度列表</h3>
           <p class="hint">按用户账号整理，点「记录」展开最近的依赖变化，一次最多展开 5 个用户；每个用户最多保留 40 条记录。也可以手动给一个 QQ 增加/减少依赖度。</p>
           <div class="row" style="margin-bottom:10px">
-            <input id="dependency-qq" type="text" placeholder="QQ 号" style="width:170px">
-            <input id="dependency-delta" type="number" step="1" placeholder="增减，例如 10 或 -10" style="width:200px">
-            <button class="btn small" data-act="dependency-add">增减依赖度</button>
+            <input id="dependency-lookup-qq" type="text" placeholder="输入 QQ 号后查询" style="width:190px">
+            <button class="btn small" data-act="dependency-lookup">查询</button>
+            <button class="btn small" data-act="dependency-lookup-clear">清除</button>
           </div>
+          <div id="dependency-lookup-result" style="margin-bottom:10px"></div>
           <div id="dependencies-rows"></div>
         </div>
       </section>

@@ -277,3 +277,5 @@ pre.log {
 .neko-modal-box{max-width:520px;width:100%;background:var(--card,#171a22);border:1px solid var(--line,#2c3140);border-radius:14px;padding:22px 24px;box-shadow:0 18px 50px rgba(0,0,0,.45)}
 .neko-modal-box h3{margin:0 0 10px;font-size:16px}
 .neko-modal-box p{margin:0;color:var(--muted,#a7adbb);line-height:1.7;font-size:13px}
+
+.lookup-card{border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--bg-soft,rgba(255,255,255,.03))}

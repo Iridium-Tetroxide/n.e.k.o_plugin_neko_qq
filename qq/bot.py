@@ -535,6 +535,10 @@ class QQBot:
         if not sent:
             return
         self.stats["replied"] += 1
+        try:
+            self.plugin.favor.touch(qq)
+        except Exception:  # noqa: BLE001 - favor bookkeeping must never break replies
+            pass
         if favor_delta is not None:
             try:
                 report = self.plugin.favor.adjust(qq, favor_delta)

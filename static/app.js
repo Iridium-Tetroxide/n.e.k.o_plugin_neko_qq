@@ -443,10 +443,14 @@
       return;
     }
     const caps = (S && S.config && S.config.favor && S.config.favor.trust_caps) || {};
+    if (!trustExpanded) {
+      box.innerHTML = '<button class="btn small" data-act="trust-toggle">展开列表（' + rows.length + '）</button>';
+      return;
+    }
     const table = document.createElement('table');
     table.innerHTML = '<thead><tr><th>QQ</th><th>昵称</th><th>信任度</th><th>来源</th><th>好感上限</th><th></th></tr></thead>';
     const tbody = document.createElement('tbody');
-    rows.forEach((row) => {
+    rows.slice(0, favorVisible).forEach((row) => {
       const tr = document.createElement('tr');
       const score = Math.round((Number(row.score) || 0) * 100);
       const band = row.band || '';
@@ -470,6 +474,22 @@
     table.appendChild(tbody);
     box.innerHTML = '';
     box.appendChild(table);
+    const footer = document.createElement('div');
+    footer.className = 'row';
+    footer.style.marginTop = '8px';
+    if (rows.length > trustVisible) {
+      const more = document.createElement('button');
+      more.className = 'btn small';
+      more.dataset.act = 'trust-more';
+      more.textContent = '继续展开';
+      footer.appendChild(more);
+    }
+    const fold = document.createElement('button');
+    fold.className = 'btn small ghost';
+    fold.dataset.act = 'trust-toggle';
+    fold.textContent = '收起列表';
+    footer.appendChild(fold);
+    box.appendChild(footer);
   }
 
   function renderFavors() {
@@ -480,10 +500,14 @@
       box.innerHTML = '<div class="muted">还没有好感度记录。和机器人聊几句，或在上方手动增减。</div>';
       return;
     }
+    if (!favorsExpanded) {
+      box.innerHTML = '<button class="btn small" data-act="favors-toggle">展开列表（' + rows.length + '）</button>';
+      return;
+    }
     const table = document.createElement('table');
-    table.innerHTML = '<thead><tr><th>QQ</th><th>昵称</th><th>好感度</th><th>信任度</th><th>综合分</th><th>上限</th><th>锁定</th><th>状态</th><th>今日变化</th><th>更新时间</th><th></th></tr></thead>';
+    table.innerHTML = '<thead><tr><th>QQ</th><th>昵称</th><th>好感度</th><th>信任度</th><th>综合分</th><th>档位</th><th>回复策略</th><th>上限</th><th>锁定</th><th>今日变化</th><th>更新时间</th><th></th></tr></thead>';
     const tbody = document.createElement('tbody');
-    rows.forEach((row) => {
+    rows.slice(0, trustVisible).forEach((row) => {
       const tr = document.createElement('tr');
       const value = Math.round((Number(row.value) || 0) * 10) / 10;
       const gain = Number(row.daily_gain) || 0;
@@ -494,10 +518,11 @@
         <td>${esc(row.name || '—')}</td>
         <td><input type="number" step="0.1" style="width:90px" value="${esc(value)}"></td>
         <td class="muted">${esc(trustText(row))}</td>
-        <td>${row.composite != null ? esc(Math.round(row.composite)) : '—'} <span class="muted">${esc(row.composite_band || '')}</span></td>
+        <td>${row.composite != null ? esc(Math.round(row.composite)) : '—'}</td>
+        <td>${esc(row.composite_band || '—')}</td>
+        <td class="muted">${esc(row.composite_guidance || '—')}</td>
         <td class="muted">${esc(row.favor_cap != null ? Math.round(row.favor_cap) : '—')}</td>
         <td><button class="btn small ${row.locked ? 'active' : ''}" data-act="favor-lock" data-qq="${esc(row.qq)}" data-locked="${row.locked ? '1' : '0'}">${row.locked ? '已锁定' : '锁定'}</button></td>
-        <td>${esc(row.band || '')}</td>
         <td class="muted">${esc(dailyText)}</td>
         <td class="muted">${esc(fmtTime(row.updated))}</td>
         <td><button class="btn small" data-act="favor-save">保存</button></td>`;
@@ -506,6 +531,22 @@
     table.appendChild(tbody);
     box.innerHTML = '';
     box.appendChild(table);
+    const footer = document.createElement('div');
+    footer.className = 'row';
+    footer.style.marginTop = '8px';
+    if (rows.length > favorVisible) {
+      const more = document.createElement('button');
+      more.className = 'btn small';
+      more.dataset.act = 'favors-more';
+      more.textContent = '继续展开';
+      footer.appendChild(more);
+    }
+    const fold = document.createElement('button');
+    fold.className = 'btn small ghost';
+    fold.dataset.act = 'favors-toggle';
+    fold.textContent = '收起列表';
+    footer.appendChild(fold);
+    box.appendChild(footer);
   }
 
   // ------------------------------------------------------- behavior rules
@@ -1287,53 +1328,148 @@
     }
   }
 
-  async function actTrustAdjust() {
-    const qq = $('#trust-qq').value.trim();
-    const delta = asNumber($('#trust-delta').value, 0);
-    if (!qq) { toast('填写 QQ 号', 'err'); return; }
+  let favorsExpanded = false;
+  let trustExpanded = false;
+  let favorVisible = 10;
+  let trustVisible = 10;
+  let memoryVisible = 20;
+  const lookups = { favor: null, trust: null, dependency: null };
+
+  function lookupQq(kind) {
+    const input = $('#' + kind + '-lookup-qq');
+    return input ? input.value.trim() : '';
+  }
+
+  async function lookupAccount(kind) {
+    const qq = lookupQq(kind);
+    if (!/^\d{5,12}$/.test(qq)) { toast('请输入 5-12 位 QQ 号', 'err'); return; }
+    lookups[kind] = qq;
+    try {
+      if (kind === 'trust') {
+        await runEntry('trust_refresh', { qq: qq }, 30000);
+      }
+      await loadState(false);
+      renderLookup(kind);
+    } catch (err) {
+      toast('查询失败：' + err.message, 'err');
+    }
+  }
+
+  function clearLookup(kind) {
+    lookups[kind] = null;
+    const input = $('#' + kind + '-lookup-qq');
+    if (input) input.value = '';
+    const box = $('#' + kind + '-lookup-result');
+    if (box) box.innerHTML = '';
+  }
+
+  function favoriteRow(qq) {
+    return ((S && S.favors) || []).find((row) => String(row.qq) === String(qq)) || null;
+  }
+
+  function renderLookup(kind) {
+    const box = $('#' + kind + '-lookup-result');
+    if (!box) return;
+    const qq = lookups[kind];
+    if (!qq) { box.innerHTML = ''; return; }
+    if (kind === 'favor') {
+      const row = favoriteRow(qq) || { qq: qq, name: '—', value: 0, trust: 0.5 };
+      const value = Math.round((Number(row.value) || 0) * 10) / 10;
+      box.innerHTML = '<div class="lookup-card">'
+        + '<div class="row" style="gap:10px;flex-wrap:wrap">'
+        + '<b class="mono">' + esc(qq) + '</b>'
+        + '<span>' + esc(row.name || '—') + '</span>'
+        + '<span>好感 ' + value + '</span>'
+        + '<span class="muted">信任 ' + esc(trustText(row)) + '</span>'
+        + '<span>综合 ' + (row.composite != null ? Math.round(row.composite) : '—') + ' / ' + esc(row.composite_band || '—') + '</span>'
+        + '<span class="muted">' + esc(row.composite_guidance || '') + '</span>'
+        + '</div>'
+        + '<div class="row" style="margin-top:8px"><input class="lookup-delta" type="number" step="0.1" placeholder="增减值" style="width:140px">'
+        + '<button class="btn small" data-act="favor-lookup-confirm">确定</button>'
+        + '<button class="btn small ghost" data-act="favor-lookup-clear">清除</button></div>'
+        + '</div>';
+      return;
+    }
+    if (kind === 'trust') {
+      const account = ((S && S.trust && S.trust.accounts) || []).find((row) => String(row.qq) === qq);
+      const row = favoriteRow(qq) || {};
+      const score = account ? Number(account.score) : Number(row.trust);
+      const pct = Number.isFinite(score) ? Math.round(score * 100) : '—';
+      const band = account ? (account.band || '') : (row.trust_band || '');
+      const source = account ? (account.source || '') : (row.trust_source || '');
+      box.innerHTML = '<div class="lookup-card">'
+        + '<div class="row" style="gap:10px;flex-wrap:wrap">'
+        + '<b class="mono">' + esc(qq) + '</b>'
+        + '<span>' + esc((account && account.name) || row.name || '—') + '</span>'
+        + '<span>信任 ' + pct + '%</span>'
+        + '<span>' + esc(band || '—') + '</span>'
+        + '<span class="muted">' + esc(source || '—') + '</span>'
+        + '<span class="muted">好感上限 ' + esc(row.favor_cap != null ? Math.round(row.favor_cap) : '—') + '</span>'
+        + '</div>'
+        + '<div class="row" style="margin-top:8px"><input class="lookup-delta" type="number" step="0.05" placeholder="例如 0.1 或 -0.1" style="width:170px">'
+        + '<button class="btn small" data-act="trust-lookup-confirm">确定</button>'
+        + '<button class="btn small ghost" data-act="trust-lookup-clear">清除</button></div>'
+        + '</div>';
+      return;
+    }
+    const dep = ((S && S.dependencies) || []).find((row) => String(row.qq) === qq);
+    const score = dep ? Number(dep.score) : 0;
+    box.innerHTML = '<div class="lookup-card">'
+      + '<div class="row" style="gap:10px;flex-wrap:wrap">'
+      + '<b class="mono">' + esc(qq) + '</b>'
+      + '<span>' + esc((dep && dep.name) || '—') + '</span>'
+      + '<span>依赖度 ' + Math.round(Number(score) || 0) + '</span>'
+      + '<span>' + esc((dep && dep.band) || '正常') + '</span>'
+      + '<span class="muted">记录 ' + ((dep && dep.entries && dep.entries.length) || 0) + ' 条</span>'
+      + '</div>'
+      + '<div class="row" style="margin-top:8px"><input class="lookup-delta" type="number" step="1" placeholder="例如 10 或 -10" style="width:170px">'
+      + '<button class="btn small" data-act="dependency-lookup-confirm">确定</button>'
+      + '<button class="btn small ghost" data-act="dependency-lookup-clear">清除</button></div>'
+      + '</div>';
+  }
+
+  function lookupDelta(kind) {
+    const box = $('#' + kind + '-lookup-result');
+    const el = box ? box.querySelector('.lookup-delta') : null;
+    return el ? asNumber(el.value, 0) : 0;
+  }
+
+  async function confirmFavorLookup() {
+    const qq = lookups.favor;
+    const delta = lookupDelta('favor');
+    if (!qq) { toast('先查询 QQ 号', 'err'); return; }
+    if (!delta) { toast('填一个非 0 的增减值', 'err'); return; }
+    try {
+      await runEntry('favor_add', { qq: qq, delta: delta }, 30000);
+      toast('好感度已更新', 'ok');
+      await loadState(false);
+      renderLookup('favor');
+    } catch (err) { toast('更新失败：' + err.message, 'err'); }
+  }
+
+  async function confirmTrustLookup() {
+    const qq = lookups.trust;
+    const delta = lookupDelta('trust');
+    if (!qq) { toast('先查询 QQ 号', 'err'); return; }
     if (!delta) { toast('填一个非 0 的增减值', 'err'); return; }
     try {
       const result = await runEntry('trust_adjust', { qq: qq, delta: delta }, 30000);
       const p = (result && result.profile) || {};
       toast('信任度已更新：' + Math.round((Number(p.score) || 0) * 100) + '% ' + (p.band_label || ''), 'ok');
       await loadState(false);
-    } catch (err) {
-      toast('调整失败：' + err.message, 'err');
-    }
+      renderLookup('trust');
+    } catch (err) { toast('调整失败：' + err.message, 'err'); }
   }
 
-  function confirmThree(title, message) {
-    return new Promise((resolve) => {
-      const overlay = document.createElement('div');
-      overlay.className = 'neko-modal-overlay';
-      overlay.innerHTML = '<div class="neko-modal-box">'
-        + '<h3>' + esc(title) + '</h3>'
-        + '<p>' + esc(message).replace(/\n/g, '<br>') + '</p>'
-        + '<div class="row" style="justify-content:flex-end;gap:8px;margin-top:16px">'
-        + '<button class="btn ghost" data-choice="undo">撤销</button>'
-        + '<button class="btn ghost" data-choice="no">否</button>'
-        + '<button class="btn" data-choice="yes">是</button>'
-        + '</div></div>';
-      const finish = (value) => { overlay.remove(); resolve(value); };
-      overlay.querySelectorAll('[data-choice]').forEach((btn) => {
-        btn.addEventListener('click', () => finish(btn.dataset.choice));
-      });
-      overlay.addEventListener('click', (event) => {
-        if (event.target === overlay) finish('undo');
-      });
-      document.body.appendChild(overlay);
-    });
-  }
-
-  async function actDependencyAdd() {
-    const qq = $('#dependency-qq').value.trim();
-    const delta = asNumber($('#dependency-delta').value, 0);
-    if (!qq) { toast('填写 QQ 号', 'err'); return; }
+  async function confirmDependencyLookup() {
+    const qq = lookups.dependency;
+    const delta = lookupDelta('dependency');
+    if (!qq) { toast('先查询 QQ 号', 'err'); return; }
     if (!delta) { toast('填一个非 0 的增减值', 'err'); return; }
     const cfg = (S && S.config && S.config.dependency) || {};
     const over = Number(cfg.over_threshold ?? 100);
     const severe = Number(cfg.severe_threshold ?? 300);
-    const row = (S && S.dependencies || []).find((item) => String(item.qq) === qq);
+    const row = ((S && S.dependencies) || []).find((item) => String(item.qq) === qq);
     const before = Number(row ? row.score : 0) || 0;
     const after = Math.max(0, before + delta);
     const crossed = [];
@@ -1343,16 +1479,9 @@
       let report = false;
       let remind = false;
       if (crossed.length) {
-        const one = await confirmThree(
-          '依赖度跨过阈值',
-          '这次手动调整会把依赖度从 ' + Math.round(before) + ' 变成 ' + Math.round(after)
-            + '，跨过：' + crossed.join('、') + '。\n\n是否要在指定的报告路径里给主人发送提醒？',
-        );
+        const one = await confirmThree('依赖度跨过阈值', '这次手动调整会把依赖度从 ' + Math.round(before) + ' 变成 ' + Math.round(after) + '，跨过：' + crossed.join('、') + '。\n\n是否要在指定的报告路径里给主人发送提醒？');
         if (one === 'undo') { toast('已撤销，依赖度没有改动', 'ok'); return; }
-        const two = await confirmThree(
-          '是否加入下一轮回复提醒',
-          '是否在下一轮回复给该用户加入过度依赖提醒？\n（一次跨过多个阈值也只提醒一次）',
-        );
+        const two = await confirmThree('是否加入下一轮回复提醒', '是否在下一轮回复给该用户加入过度依赖提醒？\n（一次跨过多个阈值也只提醒一次）');
         if (two === 'undo') { toast('已撤销，依赖度没有改动', 'ok'); return; }
         report = one === 'yes';
         remind = two === 'yes';
@@ -1363,22 +1492,8 @@
       if (result.reminded) extra += '，下一轮会加入提醒';
       toast('依赖度已更新：' + Math.round(Number(result.value) || 0) + '（' + (result.band || '') + '）' + extra, 'ok');
       await loadState(false);
-    } catch (err) {
-      toast('调整失败：' + err.message, 'err');
-    }
-  }
-
-  async function actFavorAdd() {
-    const qq = $('#favor-qq').value.trim();
-    const delta = asNumber($('#favor-delta').value, 0);
-    if (!qq) { toast('填写 QQ 号', 'err'); return; }
-    try {
-      await runEntry('favor_add', { qq: qq, delta: delta }, 30000);
-      toast('已更新好感度', 'ok');
-      await loadState(false);
-    } catch (err) {
-      toast('更新失败：' + err.message, 'err');
-    }
+      renderLookup('dependency');
+    } catch (err) { toast('调整失败：' + err.message, 'err'); }
   }
 
   async function actFavorStageSave() {
@@ -1423,6 +1538,7 @@
     try {
       const data = await runEntry('memory_overview', { limit: 1000 }, 45000);
       MEMORY_GROUPS = data.groups || [];
+      memoryVisible = 20;
       renderMemoryGroups(data.count);
     } catch (err) {
       if (box) box.innerHTML = '<p class="muted">读取失败：' + esc(err.message) + '</p>';
@@ -1438,19 +1554,50 @@
       box.innerHTML = '<p class="muted">还没有长期记忆。</p>';
       return;
     }
+    const all = [];
+    MEMORY_GROUPS.forEach((group, gi) => {
+      (group.items || []).forEach((item) => all.push({ gi: gi, group: group, item: item }));
+    });
+    const visible = all.slice(0, memoryVisible);
+    const buckets = [];
+    visible.forEach((entry) => {
+      let bucket = buckets.find((row) => row.gi === entry.gi);
+      if (!bucket) { bucket = { gi: entry.gi, group: entry.group, items: [] }; buckets.push(bucket); }
+      bucket.items.push(entry.item);
+    });
     box.className = '';
-    box.innerHTML = MEMORY_GROUPS.map((group, gi) => `
+    box.innerHTML = buckets.map((bucket) => `
       <div class="mem-group">
-        <div class="mem-group-head"><b>${esc(group.label)}</b><span class="muted">${esc(group.count)} 条</span></div>
-        ${(group.items || []).map((item) => `
+        <div class="mem-group-head"><b>${esc(bucket.group.label)}</b><span class="muted">显示 ${bucket.items.length} / ${esc(bucket.group.count)} 条</span></div>
+        ${bucket.items.map((item) => `
           <div class="mem-item" data-id="${esc(item.id)}">
             <div class="mem-text">${esc(item.text)}</div>
             <div class="row">
               <span class="muted">#${esc(item.id)} · ${esc(item.kind)} · ${esc(fmtTime(item.ts))}</span>
-              <button class="btn small" data-act="mem-edit" data-id="${esc(item.id)}" data-group="${esc(gi)}">编辑</button>
+              <button class="btn small" data-act="mem-edit" data-id="${esc(item.id)}" data-group="${esc(bucket.gi)}">编辑</button>
             </div>
           </div>`).join('')}
       </div>`).join('');
+    if (all.length > 20) {
+      const footer = document.createElement('div');
+      footer.className = 'row';
+      footer.style.marginTop = '10px';
+      if (all.length > memoryVisible) {
+        const more = document.createElement('button');
+        more.className = 'btn small';
+        more.dataset.act = 'mem-more';
+        more.textContent = '继续展开';
+        footer.appendChild(more);
+      }
+      if (memoryVisible > 20) {
+        const fold = document.createElement('button');
+        fold.className = 'btn small ghost';
+        fold.dataset.act = 'mem-collapse';
+        fold.textContent = '收起列表';
+        footer.appendChild(fold);
+      }
+      box.appendChild(footer);
+    }
   }
 
   function actMemEdit(id, groupIndex) {
@@ -2137,10 +2284,25 @@
         'test-model': actTestModel,
         'import-host': actImportHost,
         'mood-set': actMoodSet,
-        'favor-add': actFavorAdd,
-        'trust-adjust': actTrustAdjust,
-        'trust-row-edit': () => { const qq = button.dataset.qq || ''; const q = $('#trust-qq'); if (q) { q.value = qq; q.focus(); } const d = $('#trust-delta'); if (d) d.focus(); },
-        'dependency-add': actDependencyAdd,
+        'favor-add': confirmFavorLookup,
+        'favor-lookup': () => lookupAccount('favor'),
+        'favor-lookup-clear': () => clearLookup('favor'),
+        'favor-lookup-confirm': confirmFavorLookup,
+        'trust-lookup': () => lookupAccount('trust'),
+        'trust-lookup-clear': () => clearLookup('trust'),
+        'trust-lookup-confirm': confirmTrustLookup,
+        'trust-adjust': confirmTrustLookup,
+        'trust-row-edit': () => { const qq = button.dataset.qq || ''; const q = $('#trust-lookup-qq'); if (q) { q.value = qq; q.focus(); } lookups.trust = qq; renderLookup('trust'); },
+        'dependency-add': confirmDependencyLookup,
+        'dependency-lookup': () => lookupAccount('dependency'),
+        'dependency-lookup-clear': () => clearLookup('dependency'),
+        'dependency-lookup-confirm': confirmDependencyLookup,
+        'favors-toggle': () => { favorsExpanded = !favorsExpanded; favorVisible = 10; renderFavors(); },
+        'favors-more': () => { favorVisible += 10; renderFavors(); },
+        'trust-toggle': () => { trustExpanded = !trustExpanded; trustVisible = 10; renderTrustRows(); },
+        'trust-more': () => { trustVisible += 10; renderTrustRows(); },
+        'mem-more': () => { memoryVisible += 20; renderMemoryGroups(MEMORY_GROUPS.reduce((n, g) => n + ((g.items || []).length), 0)); },
+        'mem-collapse': () => { memoryVisible = 20; renderMemoryGroups(MEMORY_GROUPS.reduce((n, g) => n + ((g.items || []).length), 0)); },
         'favor-stage-save': actFavorStageSave,
         'favor-stage-reset': actFavorStageReset,
         'favor-save': () => actFavorSave(button),

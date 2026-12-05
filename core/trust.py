@@ -122,6 +122,17 @@ class TrustService:
         owner = self.owner_qq()
         return bool(owner) and str(qq or "").strip() == owner
 
+    def is_registered(self, qq: Any) -> bool:
+        return any(str(item.get("qq")) == str(qq or "") for item in self._registry())
+
+    def registry_default(self, qq: Any) -> Dict[str, Any]:
+        summary = _default_summary("registry")
+        summary["known"] = True
+        summary = self._apply_manual(summary, qq)
+        summary["account"] = f"qq:{qq}"
+        summary["ts"] = time.time()
+        return summary
+
     # -- local registry ----------------------------------------------------
     def _registry(self) -> List[Dict[str, Any]]:
         raw = self.plugin.sqlite.get_kv("trust_accounts", [])

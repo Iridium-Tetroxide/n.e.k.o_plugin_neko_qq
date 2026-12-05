@@ -260,20 +260,35 @@ class NekoQQPlugin(NekoPluginBase):
                                "source": "owner", "owner": True, "manual": 0.0}
                 else:
                     summary = self.trust.cached(qq)
-                row["trust"] = summary.get("score")
-                row["trust_band"] = summary.get("band_label")
-                row["trust_source"] = summary.get("source")
+                    if not summary.get("known") and self.trust.is_registered(qq):
+                        summary = self.trust.registry_default(qq)
+                if not summary.get("known") and not summary.get("owner") and abs(float(row.get("value") or 0)) > 0:
+                    summary = dict(summary)
+                    summary.update({"known": True, "source": "default",
+                                    "score": summary.get("score") or 0.5,
+                                    "band": summary.get("band") or "medium",
+                                    "band_label": summary.get("band_label") or "中信任"})
+                known = bool(summary.get("known") or summary.get("owner"))
+                row["trust"] = summary.get("score") if known else None
+                row["trust_band"] = summary.get("band_label") if known else None
+                row["trust_source"] = summary.get("source") if known else "unrecorded"
                 row["trust_manual"] = summary.get("manual") or 0
                 row["trust_owner"] = bool(summary.get("owner"))
                 row["favor_cap"] = self.favor.cap_for(row.get("qq"))
                 info = self.favor.composite(qq, summary)
-                row["composite"] = info["score"]
-                row["composite_band"] = info["band"]
+                row["composite"] = info["score"] if known else None
+                row["composite_band"] = info["band"] if known else ""
+                row["composite_guidance"] = self.favor.composite_guidance(info["band"]) if known else ""
             except Exception:  # noqa: BLE001
                 row["trust"] = None
                 row["trust_band"] = ""
                 row["trust_source"] = "error"
-        return rows
+        # Zero rows with no trust record are leftovers from read-only lookups;
+        # do not show them until the account actually interacts with the bot.
+        return [
+            row for row in rows
+            if not (abs(float(row.get("value") or 0)) < 1e-9 and row.get("trust") is None)
+        ]
 
     async def _state(self) -> Dict[str, Any]:
         if not self._background_started:

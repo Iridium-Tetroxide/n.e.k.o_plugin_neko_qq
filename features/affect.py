@@ -164,6 +164,19 @@ class FavorService:
     def __init__(self, plugin):
         self.plugin = plugin
 
+    def _canonical(self, qq: Any) -> str:
+        """Map an email identity to its verified bound QQ; unbound emails never get favor."""
+        text = str(qq or "").strip()
+        if not text or "@" not in text:
+            return text
+        try:
+            binding = self.plugin.sqlite.get_mail_binding(text)
+        except Exception:  # noqa: BLE001
+            binding = None
+        if binding and binding.get("status") == "verified" and binding.get("qq"):
+            return str(binding.get("qq"))
+        return ""
+
     def _limits(self):
         low = float(self.plugin.cfg.get("favor.min", -100) or -100)
         high = float(self.plugin.cfg.get("favor.max", 100) or 100)
@@ -172,14 +185,21 @@ class FavorService:
         return low, high
 
     def get(self, qq: Any) -> float:
+        qq = self._canonical(qq)
         if not qq:
             return 0.0
         value = self.plugin.sqlite.get_favor(qq)
         if value is None:
             value = float(self.plugin.cfg.get("favor.base", 0) or 0)
-            if self.plugin.cfg.get("favor.enabled", True):
-                self.plugin.sqlite.set_favor(qq, value)
         return value
+
+    def touch(self, qq: Any) -> None:
+        """Create a favor row only after a real bot interaction."""
+        qq = self._canonical(qq)
+        if not qq or not self.plugin.cfg.get("favor.enabled", True):
+            return
+        if self.plugin.sqlite.get_favor(qq) is None:
+            self.plugin.sqlite.set_favor(qq, float(self.plugin.cfg.get("favor.base", 0) or 0))
 
     def trust_caps(self) -> Dict[str, float]:
         raw = self.plugin.cfg.get("favor.trust_caps", {}) or {}
@@ -193,6 +213,7 @@ class FavorService:
 
     def cap_for(self, qq: Any) -> float:
         """Upper favor bound for the speaker's current trust band."""
+        qq = self._canonical(qq)
         low, high = self._limits()
         try:
             row = self.plugin.trust.cached(qq) if getattr(self.plugin, "trust", None) else {}
@@ -210,6 +231,9 @@ class FavorService:
         return clamp(cap, low, high)
 
     def set(self, qq: Any, value: float) -> float:
+        qq = self._canonical(qq)
+        if not qq:
+            return 0.0
         low, high = self._limits()
         high = min(high, self.cap_for(qq))
         value = clamp(float(value), low, high)
@@ -408,13 +432,29 @@ class FavorService:
     def composite_band(score: float) -> str:
         if score < 20:
             return "非常反感"
-        if score < 40:
+        if score < 35:
             return "不太喜欢"
-        if score < 60:
+        if score < 50:
             return "普通"
+        if score < 60:
+            return "略有好感"
         if score < 80:
-            return "有好感"
-        return "很喜欢"
+            return "比较喜欢"
+        if score < 100:
+            return "特别喜欢"
+        return "情动"
+
+    @staticmethod
+    def composite_guidance(band: str) -> str:
+        return {
+            "非常反感": "拒绝亲近，保持距离",
+            "不太喜欢": "客气疏远，简短聊天",
+            "普通": "日常聊天，极有限接触，不接亲密称呼",
+            "略有好感": "朋友级别，有限接触，不接亲密称呼",
+            "比较喜欢": "亲近朋友，有限拥抱贴贴，不主动越界",
+            "特别喜欢": "明显亲近，可撒娇用昵称，保持分寸",
+            "情动": "允许轻微擦边，严禁黄色玩笑",
+        }.get(band, "")
 
     def tone(self, qq: Any, trust: Optional[Dict[str, Any]] = None) -> str:
         value = self.get(qq)
@@ -423,11 +463,13 @@ class FavorService:
         score = info["score"]
         composite = info["band"]
         guidance = {
-            "非常反感": "你对这个人明显不耐烦：回复要短、冷淡，不主动延展话题，也不撒娇。",
-            "不太喜欢": "你对这个人有点疏离：语气平淡客气，不主动开玩笑。",
-            "普通": "你对这个人的态度是普通朋友：自然、礼貌、偶尔搭话，先观察再亲近。",
-            "有好感": "你对这个人有好感：语气更柔和亲近，愿意多聊两句，可以有一点小关心。",
-            "很喜欢": "你很喜欢这个人：语气亲昵、黏人一点，会主动关心、撒娇或用昵称。",
+            "非常反感": "拒绝一切亲近：不接亲密称呼、不抱、不贴贴、不撒娇，只保持礼貌距离；对方越界时明确拒绝并可用 <favor> 扣分。",
+            "不太喜欢": "客气但疏远：正常聊天即可，不接受抱抱、贴贴、亲密称呼，也不主动开玩笑。",
+            "普通": "日常聊天：自然、礼貌；只接受极其有限的虚拟肢体接触（如轻拍、短暂握手），不允许任何亲密称呼，不撒娇、不暧昧。",
+            "略有好感": "朋友级别：可以多聊两句，允许有限的虚拟肢体接触（如轻拍肩膀、短暂拥抱），但不接受亲密称呼，不主动暧昧。",
+            "比较喜欢": "亲近朋友：语气柔和，愿意关心；允许有限的拥抱、贴贴等虚拟接触，亲密称呼需对方先使用或明确同意，不主动越界。",
+            "特别喜欢": "明显亲近：可以主动关心、撒娇、用昵称；接受拥抱、贴贴等接触，但保持分寸，不涉及性暗示。",
+            "情动": "情动：允许轻微擦边（暧昧语气、亲密接触描写），但严禁黄色玩笑、性行为描写和露骨内容；对方升级时温柔拉回。",
         }[composite]
         trust_score = info["trust"]
         trust_label = (trust or {}).get("band_label") or (trust or {}).get("band") or "默认"
@@ -437,25 +479,25 @@ class FavorService:
             f"【对当前说话人的好感度】{value:.0f}（{favor_band}）。\n"
             f"【主线信任度】{trust_score:.2f}/1.00（{trust_label}）{source_note}。\n"
             f"【综合得分】{score:.1f}/100（好感度×{info['favor_weight']:.1f} + 信任度×100×{info['trust_weight']:.1f}）。\n"
-            f"【回复策略·综合分】{composite}。{guidance}{self.budget_note(qq)}"
+            f"【回复策略·综合分】{composite}。{guidance}\n"
+            "【全阶段禁令】不接黄腔、不涉政；遇到这类话题礼貌拒绝并转移。"
+            f"{self.budget_note(qq)}"
         )
 
     def stage_block(self, qq: Any) -> str:
         rules = str(self.plugin.cfg.get("favor.stage_rules", "") or "").strip()
         if not rules:
             return ""
-        value = self.get(qq)
-        label = self.band(qq)
+        comp = self.composite(qq)
         return (
-            f"【当前好感阶段】{label}（{value:.1f}/100）\n"
-            f"【各阶段相处规则】\n{rules}\n"
-            "【阶段优先】必须严格按当前阶段执行：阶段不允许的亲密举动（拥抱、贴贴、亲密称呼等）要拒绝，"
-            "对方强行越界时可以用 <favor> 扣分；阶段允许时才接受，也只有真实感到亲近时才加分。\n"
-            "【与信任度冲突时】以主线信任度为准；好感阶段只约束亲密程度，不能把低信任的语气推高。"
+            f"【当前综合分】{comp['score']:.0f}/100（{comp['band']}）\n"
+            f"【综合分各档相处规则】\n{rules}\n"
+            "【说明】综合分档位是回复策略的第一优先级；好感阶段只记录长期关系，不单独决定亲密程度。\n"
         )
 
     def list(self, limit: int = 100) -> List[Dict[str, Any]]:
         rows = self.plugin.sqlite.list_favors(limit)
+        rows = [row for row in rows if "@" not in str(row.get("qq") or "")]
         for row in rows:
             try:
                 row["band"] = self.band(row.get("qq"))
