@@ -47,6 +47,11 @@ DEFAULTS: Dict[str, Any] = {
         "cache_ttl": 30,
         "api": "http://127.0.0.1:48912/internal/trust/profile",
         "register_api": "http://127.0.0.1:48912/internal/identity/accounts/ensure",
+        "waive_api": "http://127.0.0.1:48912/internal/trust/waive_legacy_barrier",
+        "waive_barrier": True,
+        "adjustment_limit": 0.3,
+        "activity_weight": 0.001,
+        "activity_max_bonus": 0.02,
     },
     "persona": {
         "name": "",

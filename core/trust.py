@@ -21,8 +21,9 @@ DEFAULT_TRUST = 0.5
 OWNER_TRUST = 1.0
 BAND_HIGH = 0.75
 BAND_MEDIUM = 0.45
-ACTIVITY_WEIGHT = 0.02
-ACTIVITY_MAX_BONUS = 0.1
+ACTIVITY_WEIGHT = 0.001
+ACTIVITY_MAX_BONUS = 0.02
+ADJUSTMENT_LIMIT = 0.30
 
 
 def trust_band(score: float) -> str:
@@ -48,7 +49,10 @@ def effective_trust(profile: Dict[str, Any]) -> Dict[str, Any]:
         activity = max(0, int(profile.get("activity_count_sum") or 0))
     except (TypeError, ValueError):
         activity = 0
-    bonus = min(ACTIVITY_MAX_BONUS, activity * ACTIVITY_WEIGHT)
+    # Mainline exactly: clamp(adjustment, +/-0.30) + min(0.02, min(cap, activity) * 0.001).
+    adjustment = max(-ADJUSTMENT_LIMIT, min(ADJUSTMENT_LIMIT, adjustment))
+    counted = min(20, max(0, activity))
+    bonus = min(ACTIVITY_MAX_BONUS, counted * ACTIVITY_WEIGHT)
     known = bool(profile.get("known"))
     pending = bool(profile.get("barrier_pending"))
     loaded = profile.get("loaded", True)
@@ -186,6 +190,24 @@ class TrustService:
                     return 200 <= resp.status < 300
         except Exception:  # noqa: BLE001
             return False
+
+    async def _waive(self) -> bool:
+        """Clear the legacy QQ trust barrier once so the mainline algorithm resolves."""
+        if not bool(self.plugin.cfg.get("trust.waive_barrier", True)):
+            return False
+        if self.plugin.sqlite.get_kv("trust_barrier_waived", False):
+            return True
+        url = str(self.plugin.cfg.get("trust.waive_api", "") or "http://127.0.0.1:48912/internal/trust/waive_legacy_barrier")
+        try:
+            timeout = aiohttp.ClientTimeout(total=4)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post(url, json={"platform": "qq"}) as resp:
+                    if 200 <= resp.status < 300:
+                        self.plugin.sqlite.set_kv("trust_barrier_waived", True)
+                        return True
+        except Exception:  # noqa: BLE001
+            return False
+        return False
 
     async def _register_and_refresh(self, qq: Any, name: str) -> None:
         """Best-effort mainline registration; never raises into the message loop."""
@@ -360,6 +382,9 @@ class TrustService:
             self._registry_upsert(account, account, True)
             return dict(summary)
         profile = await self._profile(account)
+        if profile and profile.get("barrier_pending"):
+            if await self._waive():
+                profile = await self._profile(account)
         if profile is None:
             summary = _default_summary("unreachable")
         else:
