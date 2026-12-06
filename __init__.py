@@ -32,6 +32,7 @@ from .features.affect import FavorService, MoodService, extract_favor_delta
 from .features.dependency import DependencyService, extract_dependency
 from .features.bili import BiliService
 from .features.behavior import BehaviorService
+from .features.sleep import SleepGuard
 from .features.imagegen import ImageError, ImageService
 from .core.trust import TrustService
 from .features.mail import MailService
@@ -65,6 +66,7 @@ class NekoQQPlugin(NekoPluginBase):
         self.trust = TrustService(self)
         self.dependency = DependencyService(self)
         self.behavior = BehaviorService(self)
+        self.sleep = SleepGuard(self)
         self.image = ImageService(self)
         self.reply_quota = ReplyQuotaService(self)
         self.onebot = OneBotClient(self)
@@ -386,6 +388,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["config"],
         },
         timeout=60.0,
+        metadata={"agent_hidden": True},
     )
     async def save_config(self, config: Dict[str, Any], **_):
         try:
@@ -416,6 +419,7 @@ class NekoQQPlugin(NekoPluginBase):
         name="恢复默认设置",
         description="把所有设置恢复为内置默认值。",
         timeout=60.0,
+        metadata={"agent_hidden": True},
     )
     async def reset_config(self, **_):
         try:
@@ -435,6 +439,7 @@ class NekoQQPlugin(NekoPluginBase):
             "properties": {"provider_id": {"type": "string", "description": "模型配置 id，留空测试全局模型"}},
         },
         timeout=120.0,
+        metadata={"agent_hidden": True},
     )
     async def test_model(self, provider_id: str = "", **_):
         try:
@@ -447,6 +452,7 @@ class NekoQQPlugin(NekoPluginBase):
         name="导入N.E.K.O.模型",
         description="把 N.E.K.O. 主程序里配置的模型槽位导入为插件模型（含真实密钥，仅存本机）。",
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def import_host_models(self, **_):
         try:
@@ -498,6 +504,7 @@ class NekoQQPlugin(NekoPluginBase):
         name="重连QQ",
         description="重新连接 OneBot WebSocket。",
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def restart_onebot(self, **_):
         try:
@@ -580,6 +587,7 @@ class NekoQQPlugin(NekoPluginBase):
             },
         },
         timeout=120.0,
+        metadata={"agent_hidden": True},
     )
     async def snowluma_deploy(self, directory: str = "", **_):
         try:
@@ -596,6 +604,7 @@ class NekoQQPlugin(NekoPluginBase):
         name="启动SnowLuma",
         description="在后台启动已安装的 SnowLuma，并把 OneBot 地址填入连接设置。",
         timeout=120.0,
+        metadata={"agent_hidden": True},
     )
     async def snowluma_start(self, **_):
         try:
@@ -611,6 +620,7 @@ class NekoQQPlugin(NekoPluginBase):
         name="停止SnowLuma",
         description="停止由本插件启动的 SnowLuma。",
         timeout=60.0,
+        metadata={"agent_hidden": True},
     )
     async def snowluma_stop(self, **_):
         try:
@@ -623,6 +633,7 @@ class NekoQQPlugin(NekoPluginBase):
         name="填入SnowLuma连接",
         description="重新读取 SnowLuma 的 OneBot 配置，填入 WebSocket 地址和 token 并重连。",
         timeout=60.0,
+        metadata={"agent_hidden": True},
     )
     async def snowluma_apply(self, **_):
         try:
@@ -666,6 +677,7 @@ class NekoQQPlugin(NekoPluginBase):
         name="打开SnowLuma面板",
         description="用系统浏览器打开 SnowLuma 的 WebUI。",
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def snowluma_open_ui(self, **_):
         try:
@@ -678,6 +690,7 @@ class NekoQQPlugin(NekoPluginBase):
         name="打开SnowLuma目录",
         description="在资源管理器里打开 SnowLuma 安装目录。",
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def snowluma_open_folder(self, **_):
         try:
@@ -699,6 +712,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["chat_type", "chat_id", "text"],
         },
         timeout=60.0,
+        metadata={"agent_hidden": True},
     )
     async def send_test(self, chat_type: str, chat_id: str, text: str, **_):
         try:
@@ -800,6 +814,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["value"],
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def mood_set(self, value: float, **_):
         try:
@@ -821,6 +836,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["qq", "value"],
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def favor_set(self, qq: str, value: float, **_):
         try:
@@ -842,6 +858,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["qq", "delta"],
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def favor_add(self, qq: str, delta: float, **_):
         try:
@@ -863,6 +880,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["qq"],
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def favor_lock(self, qq: str, locked: bool = True, **_):
         try:
@@ -880,6 +898,7 @@ class NekoQQPlugin(NekoPluginBase):
             "properties": {"qq": {"type": "string"}},
         },
         timeout=60.0,
+        metadata={"agent_hidden": True},
     )
     async def trust_refresh(self, qq: str = "", **_):
         try:
@@ -924,6 +943,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["qq", "delta"],
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def trust_adjust(self, qq: str, delta: float, **_):
         try:
@@ -945,6 +965,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["qq", "value"],
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def dependency_set(self, qq: str, value: float, **_):
         try:
@@ -970,6 +991,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["qq", "delta"],
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def dependency_adjust(self, qq: str, delta: float, report: bool = False, remind: bool = False, **_):
         try:
@@ -980,6 +1002,28 @@ class NekoQQPlugin(NekoPluginBase):
             return Ok({"ok": True, "qq": str(qq), "value": score, "band": band, **result})
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"调整失败: {exc}"))
+
+    @plugin_entry(
+        id="dependency_lock",
+        name="锁定/解锁依赖度",
+        description="锁定后模型不再改变该 QQ 的依赖度；手动编辑仍可用。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "qq": {"type": "string"},
+                "locked": {"type": "boolean", "default": True},
+            },
+            "required": ["qq"],
+        },
+        timeout=30.0,
+        metadata={"agent_hidden": True},
+    )
+    async def dependency_lock(self, qq: str, locked: bool = True, **_):
+        try:
+            state = self.dependency.set_locked(str(qq), bool(locked))
+            return Ok({"ok": True, "qq": str(qq), "locked": state})
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"锁定失败: {exc}"))
 
     @plugin_entry(
         id="behavior_rule_add",
@@ -995,6 +1039,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["scope", "level", "text"],
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def behavior_rule_add(self, scope: str, level: str, text: str, **_):
         try:
@@ -1013,6 +1058,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["rule_id"],
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def behavior_rule_delete(self, rule_id: str, **_):
         try:
@@ -1035,6 +1081,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["text"],
         },
         timeout=120.0,
+        metadata={"agent_hidden": True},
     )
     async def behavior_check(self, text: str, chat_type: str = "private", chat_id: str = "", **_):
         try:
@@ -1058,6 +1105,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["qq", "reason"],
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def blacklist_add(self, qq: str, reason: str, name: str = "", **_):
         try:
@@ -1081,6 +1129,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["qq", "index"],
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def blacklist_delete(self, qq: str, index: int, **_):
         try:
@@ -1098,6 +1147,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["qq"],
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def blacklist_clear(self, qq: str, **_):
         try:
@@ -1194,7 +1244,7 @@ class NekoQQPlugin(NekoPluginBase):
                     "prompt": prompt,
                     "favor": self.favor.get(qq) if qq else None,
                     "band": self.favor.band(qq) if qq else None,
-                    "stage_block": self.favor.stage_block(qq) if qq else "",
+                    "stage_block": self.favor.stage_block(qq, trust) if qq else "",
                 }
             )
         except Exception as exc:  # noqa: BLE001
@@ -1237,6 +1287,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["content"],
         },
         timeout=60.0,
+        metadata={"agent_hidden": True},
     )
     async def qzone_post(self, content: str, **_):
         try:
@@ -1249,6 +1300,7 @@ class NekoQQPlugin(NekoPluginBase):
         name="让模型写一条说说",
         description="用当前人设生成一条说说文本，先放进设置页的输入框，由使用者确认后再发布。",
         timeout=120.0,
+        metadata={"agent_hidden": True},
     )
     async def qzone_generate(self, **_):
         try:
@@ -1318,6 +1370,7 @@ class NekoQQPlugin(NekoPluginBase):
             "type": "object",
             "properties": {"to": {"type": "string"}},
         },
+        metadata={"agent_hidden": True},
     )
     async def mail_test_send(self, to: str = "", **_):
         try:
@@ -1427,6 +1480,23 @@ class NekoQQPlugin(NekoPluginBase):
             return Ok({"ok": True, "last_reply": self.bot.last_reply, "stats": dict(self.bot.stats)})
         except Exception as exc:  # noqa: BLE001
             return Err(SdkError(f"测试生图失败: {exc}"))
+
+    @plugin_entry(
+        id="sleep_status",
+        name="深夜私聊统计",
+        description="查看某个 QQ 的深夜私聊次数、最长一晚时长，以及当前是否满足提醒条件。",
+        input_schema={
+            "type": "object",
+            "properties": {"qq": {"type": "string"}},
+            "required": ["qq"],
+        },
+        timeout=20.0,
+    )
+    async def sleep_status(self, qq: str, **_):
+        try:
+            return Ok(self.sleep.status(qq))
+        except Exception as exc:  # noqa: BLE001
+            return Err(SdkError(f"读取深夜统计失败: {exc}"))
 
     # -- chats -------------------------------------------------------------
     @plugin_entry(
@@ -1539,6 +1609,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["prompt"],
         },
         timeout=240.0,
+        metadata={"agent_hidden": True},
     )
     async def image_test(self, prompt: str, **_):
         try:
@@ -1567,6 +1638,7 @@ class NekoQQPlugin(NekoPluginBase):
             "properties": {"window": {"type": "string", "default": ""}},
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def image_reset_quota(self, window: str = "", **_):
         try:
@@ -1587,6 +1659,7 @@ class NekoQQPlugin(NekoPluginBase):
             "properties": {"window": {"type": "string", "default": ""}},
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def reply_reset_quota(self, window: str = "", **_):
         try:
@@ -1638,6 +1711,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["scope", "scope_id", "text"],
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def memory_add(self, scope: str, scope_id: str, text: str, kind: str = "manual", **_):
         try:
@@ -1697,6 +1771,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["id"],
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def memory_delete(self, id: int, **_):
         try:
@@ -1718,6 +1793,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["id", "text"],
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def memory_update(self, id: int, text: str, **_):
         try:
@@ -1740,6 +1816,7 @@ class NekoQQPlugin(NekoPluginBase):
             },
         },
         timeout=300.0,
+        metadata={"agent_hidden": True},
     )
     async def memory_compress(self, scope: str = "all", scope_id: str = "", force: bool = True, **_):
         try:
@@ -1779,6 +1856,7 @@ class NekoQQPlugin(NekoPluginBase):
             "required": ["scope", "scope_id"],
         },
         timeout=30.0,
+        metadata={"agent_hidden": True},
     )
     async def memory_clear(self, scope: str, scope_id: str, **_):
         try:

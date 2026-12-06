@@ -18,7 +18,7 @@ from ..core.util import (
     strip_marker,
 )
 from ..features.affect import extract_favor_delta
-from ..features.behavior import extract_blacklist
+from ..features.behavior import extract_blacklist, sanitize_control_tags
 from ..features.dependency import extract_dependency
 from ..features.imagegen import ImageError
 
@@ -36,6 +36,7 @@ class QQBot:
         self.last_dependency_delta: Optional[float] = None
         self.last_error = ""
         self.last_behavior_review: Optional[Dict[str, Any]] = None
+        self.last_sleep_reminder = ""
         self.stats = {"received": 0, "replied": 0, "silent": 0, "dropped": 0, "blocked": 0, "errors": 0}
 
     # -- lifecycle ---------------------------------------------------------
@@ -116,6 +117,7 @@ class QQBot:
         self.last_reply = ""
         self.last_favor_delta = None
         self.last_dependency_delta = None
+        self.last_sleep_reminder = ""
         self._simulating = True
         try:
             await self._handle(event)
@@ -126,6 +128,7 @@ class QQBot:
             "reply": self.last_reply,
             "would_send": bool(self.last_reply),
             "favor_delta": self.last_favor_delta,
+            "sleep_reminder": self.last_sleep_reminder,
             "stats": delta,
         }
 
@@ -326,10 +329,10 @@ class QQBot:
             images = self.plugin.sqlite.recent_media(chat_type, chat_id, 30)[:2]
         if not text and not quoted_text and not images:
             return
-        gate_text = text or ("[图片]" if images else "")
-        model_text = text
+        gate_text = sanitize_control_tags(text or ("[图片]" if images else ""))
+        model_text = sanitize_control_tags(text)
         if quoted_text:
-            model_text = f"[引用] {quoted_text}\n{text}".strip()
+            model_text = sanitize_control_tags(f"[引用] {quoted_text}\n{text}".strip())
         if images and not model_text:
             model_text = "[对方发来了一张图片]"
 
@@ -345,11 +348,6 @@ class QQBot:
             self.plugin.behavior.remember_name(qq, name)
         except Exception:  # noqa: BLE001 - naming is cosmetic
             pass
-        try:
-            # First contact activates a visible trust record (owner full).
-            await self.plugin.trust.activate(qq, name)
-        except Exception:  # noqa: BLE001 - trust activation must never block messaging
-            pass
         if self.plugin.behavior.is_blocked(qq):
             # 小黑屋：这个账号的消息在进入模型之前就被丢弃。
             self.stats["blocked"] += 1
@@ -363,15 +361,29 @@ class QQBot:
         if not self.access_allowed(chat_type, chat_id, qq):
             self.stats["dropped"] += 1
             return
+        try:
+            # Only accounts that got through blacklist/allow-list are registered,
+            # so blocked or unrelated group members never pollute the mainline pool.
+            await self.plugin.trust.activate(qq, name)
+        except Exception:  # noqa: BLE001 - trust activation must never block messaging
+            pass
 
-        # 情感依赖倾向：确定性识别，直接计入依赖度并在对话里提醒一次。
-        if self.plugin.behavior.emotional_guard_enabled():
+        # 情感依赖倾向：确定性识别，只在会进入模型的私聊/@/引用回复里计入，
+        # 普通群聊消息不涨依赖度。
+        addressed = chat_type == "private" or bool(parsed.get("at_me")) or bool(parsed.get("reply_id"))
+        if addressed and self.plugin.behavior.emotional_guard_enabled():
             try:
-                emotional_hit = self.plugin.behavior.detect_emotional_dependence(gate_text)
+                recent_text = " ".join(
+                    str(item.get("text") or "")
+                    for item in self.plugin.sqlite.recent_messages(chat_type, chat_id, 8)
+                )
+                emotional_hit, emotional_delta = self.plugin.behavior.emotional_match(
+                    gate_text, recent_text
+                )
                 if emotional_hit:
                     await self.plugin.dependency.add_direct(
                         qq,
-                        self.plugin.behavior.emotional_increment(),
+                        emotional_delta,
                         f"情感依赖倾向：{emotional_hit}",
                         name,
                         chat_type,
@@ -390,6 +402,13 @@ class QQBot:
         except Exception as exc:  # noqa: BLE001
             if self.plugin.logger:
                 self.plugin.logger.warning("neko_qq: report observe failed: %s", exc)
+
+        if chat_type == "private" and qq:
+            try:
+                await self.plugin.sleep.maybe_remind(qq)
+            except Exception as exc:  # noqa: BLE001 - never break replies
+                if self.plugin.logger:
+                    self.plugin.logger.warning("neko_qq: sleep guard failed: %s", exc)
 
         if cfg.get("debug.log_messages", True) and self.plugin.logger:
             self.plugin.logger.info(
@@ -421,7 +440,7 @@ class QQBot:
         if decision == "skip":
             self.stats["silent"] += 1
             self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id, media=images)
-            self.plugin.mood.observe(gate_text, 0.4)
+            self._observe_mood(gate_text, 0.4, chat_type, qq)
             return
 
         allowed, quota_reason = self.plugin.reply_quota.allowed()
@@ -432,6 +451,7 @@ class QQBot:
             self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id, media=images)
             return
 
+        self._dependency_allowed = chat_type == "private" or direct
         history = self.plugin.memory.window(chat_type, chat_id)
         provider = self.plugin.llm.resolve(chat_type, chat_id)
         if not provider:
@@ -498,7 +518,7 @@ class QQBot:
                         self.plugin.logger.warning("neko_qq: blacklist update failed: %s", exc)
             if self.plugin.logger:
                 self.plugin.logger.info("neko_qq: model chose silence for %s/%s", chat_type, chat_id)
-            self.plugin.mood.observe(text, 0.3)
+            self._observe_mood(text, 0.3, chat_type, qq)
             return
 
         cleaned = strip_marker(cleaned, marker)
@@ -553,7 +573,7 @@ class QQBot:
             except Exception as exc:  # noqa: BLE001 - favor must never break replies
                 if self.plugin.logger:
                     self.plugin.logger.warning("neko_qq: favor update failed: %s", exc)
-        if dependency_delta is not None:
+        if dependency_delta is not None and getattr(self, "_dependency_allowed", False):
             try:
                 dep = await self.plugin.dependency.observe(
                     qq,
@@ -589,7 +609,7 @@ class QQBot:
             except Exception as exc:  # noqa: BLE001 - blacklist must never break replies
                 if self.plugin.logger:
                     self.plugin.logger.warning("neko_qq: blacklist update failed: %s", exc)
-        self.plugin.mood.observe(text, 0.8)
+        self._observe_mood(text, 0.8, chat_type, qq)
         self.plugin.memory.wake(chat_type, chat_id)
         for bubble, mid in zip(bubbles, sent):
             self.plugin.memory.record(chat_type, chat_id, bubble, qq="", name=self.plugin.persona.name(), role="assistant", message_id=mid)
@@ -795,7 +815,21 @@ class QQBot:
         )
         if mid:
             self._remember_sent(mid, chat_type, chat_id)
-        self.plugin.mood.observe(raw_text, 0.6)
+        self._observe_mood(raw_text, 0.6, chat_type, qq)
+
+    def _observe_mood(self, text: str, weight: float, chat_type: str, qq: str) -> None:
+        cap = None
+        if chat_type == "group":
+            try:
+                if not self.plugin.trust.is_owner(qq):
+                    cap = 10.0
+            except Exception:  # noqa: BLE001
+                cap = 10.0
+        try:
+            self.plugin.mood.observe(text, weight, cap=cap)
+        except Exception as exc:  # noqa: BLE001 - mood must never break replies
+            if self.plugin.logger:
+                self.plugin.logger.warning("neko_qq: mood update failed: %s", exc)
 
     def _make_bubbles(self, text: str) -> List[str]:
         cfg = self.plugin.cfg

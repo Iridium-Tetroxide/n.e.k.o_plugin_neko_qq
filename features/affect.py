@@ -118,7 +118,7 @@ class MoodService:
     def add(self, delta: float) -> float:
         return self.set(self.get() + float(delta))
 
-    def observe(self, text: str, weight: float = 1.0) -> float:
+    def observe(self, text: str, weight: float = 1.0, cap: Optional[float] = None) -> float:
         if not self.plugin.cfg.get("mood.enabled", True):
             return self.get()
         delta = text_sentiment(text) * weight
@@ -126,6 +126,9 @@ class MoodService:
             # Gentle drift toward the baseline so the mood is never frozen.
             base = self._base()
             delta = (base - self.get()) * 0.01
+        if cap is not None:
+            limit = abs(float(cap))
+            delta = max(-limit, min(limit, delta))
         return self.set(self.get() + delta)
 
     def label(self) -> str:
@@ -216,7 +219,12 @@ class FavorService:
         qq = self._canonical(qq)
         low, high = self._limits()
         try:
-            row = self.plugin.trust.cached(qq) if getattr(self.plugin, "trust", None) else {}
+            trust = getattr(self.plugin, "trust", None)
+            # Prefer the last known band even after the 30s cache expires; a
+            # stale low-trust band must not silently fall back to medium (70).
+            row = dict(getattr(trust, "_cache", {}).get(str(qq)) or {}) if trust else {}
+            if not row and trust:
+                row = trust.cached(qq)
         except Exception:  # noqa: BLE001
             row = {}
         if isinstance(row, dict) and row.get("owner"):
@@ -404,8 +412,10 @@ class FavorService:
         return "很喜欢"
 
     def composite_weights(self) -> tuple:
-        fw = float(self.plugin.cfg.get("favor.composite_favor_weight", 0.3) or 0.3)
-        tw = float(self.plugin.cfg.get("favor.composite_trust_weight", 0.7) or 0.7)
+        raw_fw = self.plugin.cfg.get("favor.composite_favor_weight", 0.3)
+        raw_tw = self.plugin.cfg.get("favor.composite_trust_weight", 0.7)
+        fw = float(0.3 if raw_fw is None else raw_fw)
+        tw = float(0.7 if raw_tw is None else raw_tw)
         total = fw + tw
         if total <= 0:
             return 0.3, 0.7
@@ -413,7 +423,8 @@ class FavorService:
 
     def composite(self, qq: Any, trust: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Composite reply score: favor*0.3 + trust*100*0.7, clamped to 0..100."""
-        value = float(self.get(qq) or 0.0)
+        favor_enabled = bool(self.plugin.cfg.get("favor.enabled", True))
+        value = float(self.get(qq) or 0.0) if favor_enabled else 0.0
         trust_score = float((trust or {}).get("score", 0.5) or 0.0)
         trust_score = max(0.0, min(1.0, trust_score))
         fw, tw = self.composite_weights()
@@ -426,6 +437,7 @@ class FavorService:
             "trust": round(trust_score, 3),
             "favor_weight": fw,
             "trust_weight": tw,
+            "favor_enabled": favor_enabled,
         }
 
     @staticmethod
@@ -457,8 +469,9 @@ class FavorService:
         }.get(band, "")
 
     def tone(self, qq: Any, trust: Optional[Dict[str, Any]] = None) -> str:
-        value = self.get(qq)
-        favor_band = self.band(qq)
+        favor_enabled = bool(self.plugin.cfg.get("favor.enabled", True))
+        value = self.get(qq) if favor_enabled else 0.0
+        favor_band = self.band(qq) if favor_enabled else "已关闭"
         info = self.composite(qq, trust)
         score = info["score"]
         composite = info["band"]
@@ -473,22 +486,24 @@ class FavorService:
         }[composite]
         trust_score = info["trust"]
         trust_label = (trust or {}).get("band_label") or (trust or {}).get("band") or "默认"
-        source = (trust or {}).get("source") or "default"
-        source_note = "（默认信任）" if source in ("default", "unreachable") else ""
+        source = str((trust or {}).get("source") or "default")
+        from_mainline = source.startswith("mainline")
+        source_note = "" if from_mainline or source.startswith("owner") else "（本地兜底/默认信任）"
+        trust_title = "主线信任度" if from_mainline else "信任度（本地兜底）"
         return (
-            f"【对当前说话人的好感度】{value:.0f}（{favor_band}）。\n"
-            f"【主线信任度】{trust_score:.2f}/1.00（{trust_label}）{source_note}。\n"
+            f"【对当前说话人的好感度】{value:.0f}（{favor_band}）{'' if favor_enabled else '，好感度开关已关闭，不计入综合分'}。\n"
+            f"【{trust_title}】{trust_score:.2f}/1.00（{trust_label}）{source_note}。\n"
             f"【综合得分】{score:.1f}/100（好感度×{info['favor_weight']:.1f} + 信任度×100×{info['trust_weight']:.1f}）。\n"
             f"【回复策略·综合分】{composite}。{guidance}\n"
             "【全阶段禁令】不接黄腔、不涉政；遇到这类话题礼貌拒绝并转移。"
             f"{self.budget_note(qq)}"
         )
 
-    def stage_block(self, qq: Any) -> str:
+    def stage_block(self, qq: Any, trust: Optional[Dict[str, Any]] = None) -> str:
         rules = str(self.plugin.cfg.get("favor.stage_rules", "") or "").strip()
         if not rules:
             return ""
-        comp = self.composite(qq)
+        comp = self.composite(qq, trust)
         return (
             f"【当前综合分】{comp['score']:.0f}/100（{comp['band']}）\n"
             f"【综合分各档相处规则】\n{rules}\n"

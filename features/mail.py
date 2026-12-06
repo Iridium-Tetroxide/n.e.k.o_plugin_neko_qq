@@ -446,7 +446,8 @@ class MailService:
         provider = self.plugin.llm.resolve("private", qq or sender)
         if not provider:
             return ""
-        system = self.plugin.persona.mail_system_prompt(qq, sender)
+        trust = await self.plugin.trust.get(qq) if qq else None
+        system = self.plugin.persona.mail_system_prompt(qq, sender, trust)
         messages = self.plugin.persona.mail_reply_prompt(subject, strip_quoted_body(body), sender)
         answer = await self.plugin.llm.complete(provider, system, messages, max_tokens=400)
         return strip_favor_tags(answer or "")

@@ -74,6 +74,7 @@ class ImageService:
         self.plugin = plugin
         self._session: Optional[aiohttp.ClientSession] = None
         self._presets_cache: Optional[Tuple[float, List[Dict[str, Any]]]] = None
+        self._proxy_dead_until = 0.0
 
     # -- helpers -----------------------------------------------------------
     def _cfg(self, path: str, default=None):
@@ -386,25 +387,43 @@ class ImageService:
         body = {"model": model, "prompt": prompt, "n": 1, "size": size}
         url = self._endpoint(target["base_url"])
         session = await self._http()
-        try:
-            async with session.post(
-                url,
-                json=body,
-                headers={"Authorization": f"Bearer {target['api_key']}", "Content-Type": "application/json"},
-                timeout=aiohttp.ClientTimeout(total=timeout),
-                proxy=target.get("proxy") or None,
-            ) as resp:
-                raw = await resp.read()
-                if resp.status != 200:
-                    detail = raw.decode("utf-8", "replace")[:300]
-                    raise ImageError(f"图像接口 HTTP {resp.status}: {detail}")
-                payload = json.loads(raw.decode("utf-8", "replace"))
-        except ImageError:
-            raise
-        except asyncio.TimeoutError as exc:
-            raise ImageError("图像接口超时了，稍后再试") from exc
-        except Exception as exc:  # noqa: BLE001
-            raise ImageError(f"图像接口出错: {exc}") from exc
+        proxy = target.get("proxy") or None
+        candidates = []
+        if proxy and time.time() >= self._proxy_dead_until:
+            candidates.append(proxy)
+        candidates.append(None)
+        payload = None
+        last_error = None
+        for candidate in candidates:
+            try:
+                async with session.post(
+                    url,
+                    json=body,
+                    headers={"Authorization": f"Bearer {target['api_key']}", "Content-Type": "application/json"},
+                    timeout=aiohttp.ClientTimeout(total=timeout),
+                    proxy=candidate,
+                ) as resp:
+                    raw = await resp.read()
+                    if resp.status != 200:
+                        detail = raw.decode("utf-8", "replace")[:300]
+                        raise ImageError(f"图像接口 HTTP {resp.status}: {detail}")
+                    payload = json.loads(raw.decode("utf-8", "replace"))
+                break
+            except ImageError:
+                raise
+            except asyncio.TimeoutError as exc:
+                raise ImageError("图像接口超时了，稍后再试") from exc
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+                if candidate:
+                    # A configured proxy that refuses connections must not take
+                    # the whole image command down; retry directly and skip it
+                    # for a few minutes.
+                    self._proxy_dead_until = time.time() + 300
+                    continue
+                raise ImageError(f"图像接口出错: {exc}") from exc
+        if payload is None:
+            raise ImageError(f"图像接口出错: {last_error}")
 
         items = payload.get("data") or []
         if not items:

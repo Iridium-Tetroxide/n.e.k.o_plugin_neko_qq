@@ -109,7 +109,7 @@ class PersonaService:
             blocks.append(trust_line)
         if speaker_qq:
             blocks.append(self.plugin.favor.tone(speaker_qq, trust))
-            stage = self.plugin.favor.stage_block(speaker_qq)
+            stage = self.plugin.favor.stage_block(speaker_qq, trust)
             if stage:
                 blocks.append(stage)
         blocks.extend(self.plugin.memory.prompt_blocks(chat_type, chat_id, speaker_qq))
@@ -162,6 +162,13 @@ class PersonaService:
         blacklist_block = self.plugin.behavior.blacklist_block()
         if blacklist_block:
             blocks.append(blacklist_block)
+        if chat_type == "private" and speaker_qq:
+            try:
+                sleep_note = self.plugin.sleep.prompt_note(speaker_qq)
+            except Exception:  # noqa: BLE001 - prompt must never fail on this
+                sleep_note = ""
+            if sleep_note:
+                blocks.append(sleep_note)
         blocks.append(rules)
         return "\n\n".join(b for b in blocks if b)
 
@@ -220,15 +227,19 @@ class PersonaService:
             content = mood + "\n\n" + content
         return [{"role": "user", "content": content}]
 
-    def mail_system_prompt(self, speaker_qq: Any = None, email: str = "") -> str:
+    def mail_system_prompt(self, speaker_qq: Any = None, email: str = "", trust: Any = None) -> str:
         """Dedicated prompt for email replies: no chat marker, no favor tag, no memory dumping."""
         blocks: List[str] = [self.persona_text()]
         mood = self.plugin.mood.prompt_line()
         if mood:
             blocks.append(mood)
         if speaker_qq:
-            blocks.append(self.plugin.favor.tone(speaker_qq))
-            stage = self.plugin.favor.stage_block(speaker_qq)
+            if trust:
+                trust_line = self.plugin.trust.prompt_line(trust)
+                if trust_line:
+                    blocks.append(trust_line)
+            blocks.append(self.plugin.favor.tone(speaker_qq, trust))
+            stage = self.plugin.favor.stage_block(speaker_qq, trust)
             if stage:
                 blocks.append(stage)
         blocks.extend(self.plugin.memory.prompt_blocks("private", speaker_qq or email, speaker_qq or None))

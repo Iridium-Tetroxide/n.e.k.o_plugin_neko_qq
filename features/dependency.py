@@ -117,6 +117,25 @@ class DependencyService:
         self.plugin.sqlite.set_kv(self._key(qq), data)
         self._index_add(str(qq))
 
+    def locks(self) -> Dict[str, Any]:
+        raw = self.plugin.sqlite.get_kv("dependency_locks", {})
+        return raw if isinstance(raw, dict) else {}
+
+    def is_locked(self, qq: Any) -> bool:
+        return str(qq) in self.locks()
+
+    def set_locked(self, qq: Any, locked: bool) -> bool:
+        qq = str(qq or "").strip()
+        if not qq:
+            return False
+        locks = self.locks()
+        if locked:
+            locks[qq] = True
+        else:
+            locks.pop(qq, None)
+        self.plugin.sqlite.set_kv("dependency_locks", locks)
+        return bool(locked)
+
     def set(self, qq: Any, value: float) -> float:
         score = max(0.0, float(value))
         data = self._raw(qq)
@@ -212,6 +231,9 @@ class DependencyService:
         result: Dict[str, Any] = {"applied": 0.0, "before": self.get(qq), "after": self.get(qq), "reason": ""}
         if not qq or not self.enabled():
             result["reason"] = "disabled"
+            return result
+        if self.is_locked(qq):
+            result["reason"] = "locked"
             return result
         try:
             delta = max(0.0, float(amount))
@@ -431,6 +453,7 @@ class DependencyService:
                     "score": round(score, 1),
                     "band": band,
                     "pending": bool(data.get("pending")),
+                    "locked": self.is_locked(qq),
                     "updated": float(data.get("updated", 0.0)),
                     "entries": self.entries(qq)[:40],
                 }

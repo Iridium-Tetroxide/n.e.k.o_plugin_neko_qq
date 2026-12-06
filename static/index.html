@@ -249,11 +249,24 @@
             <p class="hint">识别到“离不开你/永远陪着我/别离开我”等明确的排他依赖时，不等模型给 <code>&lt;dependency&gt;</code>，直接计入依赖度并私聊该用户提醒一次（群里不会公开发）。内置规则“严禁情感依赖倾向”可以在下面的规则列表里查看或删除。</p>
             <label class="switch"><input type="checkbox" data-path="behavior.emotional_guard.enabled"><span class="track"></span><b>启用情感依赖识别</b></label>
             <div class="grid two" style="margin-top:10px">
-              <label class="field"><span>每次直接增加的依赖度</span><input type="number" min="0" data-path="behavior.emotional_guard.increment"></label>
+              <label class="field"><span>明确依赖表达的加分</span><input type="number" min="0" data-path="behavior.emotional_guard.increment"></label>
+              <label class="field"><span>陪伴/亲密语境的加分</span><input type="number" min="0" data-path="behavior.emotional_guard.context_increment"></label>
               <label class="field"><span>对话提醒冷却（秒，0 每次都提醒）</span><input type="number" min="0" data-path="behavior.emotional_guard.cooldown"></label>
             </div>
             <label class="field" style="margin-top:10px"><span>对话提醒内容</span><input type="text" data-path="behavior.emotional_guard.reminder"></label>
           </div>
+          <h3 style="margin-top:14px">深夜私聊提醒</h3>
+          <label class="switch"><input type="checkbox" data-path="sleep_guard.enabled"> 启用（按本地聊天记录判断，不靠模型猜）</label>
+          <div class="grid">
+            <label class="field"><span>开始小时（0-23）</span><input type="number" min="0" max="23" data-path="sleep_guard.start_hour"></label>
+            <label class="field"><span>结束小时（0-24）</span><input type="number" min="0" max="24" data-path="sleep_guard.end_hour"></label>
+            <label class="field"><span>统计最近多少天</span><input type="number" min="1" max="90" data-path="sleep_guard.history_days"></label>
+            <label class="field"><span>至少几个深夜</span><input type="number" min="1" max="90" data-path="sleep_guard.min_nights"></label>
+            <label class="field"><span>至少多少条消息</span><input type="number" min="1" max="1000" data-path="sleep_guard.min_messages"></label>
+            <label class="field"><span>提醒冷却（小时）</span><input type="number" min="0" max="720" data-path="sleep_guard.cooldown_hours"></label>
+          </div>
+          <label class="field" style="margin-top:10px"><span>私聊提醒内容（会由 bot 单独发一条）</span><input type="text" data-path="sleep_guard.reminder"></label>
+          <p class="hint">同一晚只计一次；只在私聊、只在设定时段、达到“深夜次数 + 消息条数”才提醒；默认 3 晚、12 条、冷却 12 小时。</p>
           <div id="rules-rows" style="margin-top:10px"></div>
           <div class="list-row" style="margin-top:8px">
             <select id="rule-scope" style="width:130px"><option value="receive">收到信息时</option><option value="send">发送前</option></select>
@@ -562,7 +575,6 @@
           <p class="hint">按 N.E.K.O 主线 effective_trust 算法计算：默认 0.50 + 调整值（上限 ±0.30）+ 活跃加成（上限 0.02）。首次自动清除 QQ 旧版信任屏障；新账号第一次私聊或群里艾特 bot 时自动登记并显示；主人账号默认满格 1.00。回复策略以信任度为主、好感度为辅。</p>
           <div class="grid">
             <label class="switch"><input type="checkbox" data-path="trust.enabled"><span class="track"></span><b>启用主线信任度</b></label>
-            <label class="field"><span>信任权重（0-1）</span><input type="number" min="0" max="1" step="0.05" data-path="trust.weight"></label>
             <label class="field"><span>缓存秒数</span><input type="number" min="1" data-path="trust.cache_ttl"></label>
           </div>
           <div class="row" style="margin-top:10px">

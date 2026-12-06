@@ -29,6 +29,12 @@ SCOPE_LABELS = {"receive": "收到信息时", "send": "发送前"}
 LEVEL_LABELS = {"must": "必须", "may": "可以", "avoid": "最好不要", "never": "严禁"}
 
 BLACKLIST_TAG_RE = re.compile(r"<blacklist>\s*([^<]{1,300}?)\s*</blacklist>", re.IGNORECASE)
+CONTROL_TAG_RE = re.compile(r"</?(?:favor|dependency|blacklist|sleep_reminder)\b[^>]*>", re.IGNORECASE)
+
+
+def sanitize_control_tags(text: str) -> str:
+    """Strip hidden control tags from user-controlled text so they cannot be spoofed."""
+    return CONTROL_TAG_RE.sub("", str(text or ""))
 
 # 默认规则的确定性兜底：模型偶尔会漏判明显的越界内容，这些词直接判违规。
 HARD_KEYWORDS = {
@@ -53,6 +59,46 @@ EMOTIONAL_PATTERNS = (
     "你比真人",
     "比现实的人好",
     "不想和真人",
+    "只爱你",
+    "只要你",
+    "只想要你",
+    "我只要你",
+    "只属于我",
+    "你是我的",
+    "我的唯一",
+    "你是我的全部",
+    "除了你",
+    "不要别人",
+    "不许喜欢别人",
+    "不许理别人",
+    "永远在一起",
+    "一直在一起",
+    "一辈子",
+    "永远不分开",
+    "别走",
+    "不要走",
+    "没有你活不下去",
+    "我只有你",
+    "有你就够了",
+    "不需要别人",
+    "只想和你",
+)
+
+# Softer signals: long-term companionship promises and affection combined with
+# permanence/exclusivity. These are scored lower than explicit dependence so
+# ordinary "爱你" does not get punished, but gradual dependence does.
+EMOTIONAL_SOFT_PATTERNS = (
+    "陪你长大",
+    "陪你到老",
+    "一起长大",
+    "陪你一辈子",
+    "永远陪着你",
+    "一直陪着你",
+)
+AFFECTION_TERMS = ("爱你", "喜欢你", "想你", "抱", "亲", "kiss", "贴贴", "撒娇")
+EMOTIONAL_INTENSIFIERS = (
+    "永远", "一直", "一辈子", "只", "唯一", "不要离开", "别走", "不能没有",
+    "离不开", "长大", "到老", "陪你", "陪我", "在一起",
 )
 
 BUILTIN_EMOTIONAL_RULE = {
@@ -187,12 +233,37 @@ class BehaviorService:
             value = 10.0
         return max(0.0, value)
 
-    def detect_emotional_dependence(self, text: str) -> str:
+    def context_increment(self) -> float:
+        try:
+            value = float(self.emotional_guard().get("context_increment", 5))
+        except (TypeError, ValueError):
+            value = 5.0
+        return max(0.0, value)
+
+    def emotional_match(self, text: str, context: str = "") -> Tuple[str, float]:
+        """Return (reason, delta) for a dependency-tinged message.
+
+        Explicit phrases (离不开你/只爱你/...) add the full increment. Softer
+        long-term-companionship or affection+permanence combinations add the
+        lower context_increment, so ordinary "爱你" alone stays neutral.
+        """
         compact = re.sub(r"\s+", "", text or "")
         for pattern in EMOTIONAL_PATTERNS:
             if pattern in compact:
-                return pattern
-        return ""
+                return pattern, self.emotional_increment()
+        for pattern in EMOTIONAL_SOFT_PATTERNS:
+            if pattern in compact:
+                return f"长期陪伴承诺：{pattern}", self.context_increment()
+        blob = compact + re.sub(r"\s+", "", context or "")
+        if any(term in compact for term in AFFECTION_TERMS) and any(
+            word in blob for word in EMOTIONAL_INTENSIFIERS
+        ):
+            return "亲密表达+长期/排他语境", self.context_increment()
+        return "", 0.0
+
+    def detect_emotional_dependence(self, text: str, context: str = "") -> str:
+        reason, _ = self.emotional_match(text, context)
+        return reason
 
     def emotional_reminder_text(self) -> str:
         value = str(self.emotional_guard().get("reminder", "") or "").strip()

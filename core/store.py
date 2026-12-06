@@ -5,7 +5,7 @@ import json
 import sqlite3
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -187,6 +187,43 @@ class Store:
                 (chat_type, str(chat_id), limit),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def late_night_stats(self, qq: Any, start_hour: int = 23, end_hour: int = 6, days: int = 14) -> Dict[str, Any]:
+        """Aggregate a QQ's late-night private activity.
+
+        A "night" is keyed by the date before 12:00, so 23:00 and 01:00 of the
+        next calendar day count as one night. Only user messages are counted.
+        """
+        days = max(1, min(90, int(days)))
+        start_hour = max(0, min(23, int(start_hour)))
+        end_hour = max(0, min(24, int(end_hour)))
+        cutoff = time.time() - days * 86400
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT ts FROM messages WHERE chat_type='private' AND chat_id=? "
+                "AND COALESCE(role,'user')='user' AND ts>=? ORDER BY ts ASC",
+                (str(qq), cutoff),
+            ).fetchall()
+        nights: Dict[Any, List[float]] = {}
+        for row in rows:
+            ts = float(row[0])
+            dt = datetime.fromtimestamp(ts)
+            hour = dt.hour
+            in_window = (hour >= start_hour or hour < end_hour) if start_hour > end_hour else (start_hour <= hour < end_hour)
+            if not in_window:
+                continue
+            key = (dt - timedelta(hours=12)).date()
+            nights.setdefault(key, []).append(ts)
+        spans = [(max(items) - min(items)) / 60.0 for items in nights.values()]
+        return {
+            "qq": str(qq),
+            "days": days,
+            "nights": len(nights),
+            "messages": sum(len(items) for items in nights.values()),
+            "longest_minutes": round(max(spans), 1) if spans else 0.0,
+            "last_night": max(nights).isoformat() if nights else "",
+            "recent_nights": [str(k) for k in sorted(nights)[-7:]],
+        }
 
     def recent_media(self, chat_type: str, chat_id: Any, limit: int = 30) -> List[str]:
         """Return image URLs from the newest messages of a chat (newest first)."""

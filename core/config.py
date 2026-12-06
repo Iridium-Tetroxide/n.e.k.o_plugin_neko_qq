@@ -48,7 +48,7 @@ DEFAULTS: Dict[str, Any] = {
         "api": "http://127.0.0.1:48912/internal/trust/profile",
         "register_api": "http://127.0.0.1:48912/internal/identity/accounts/ensure",
         "waive_api": "http://127.0.0.1:48912/internal/trust/waive_legacy_barrier",
-        "waive_barrier": True,
+        "waive_barrier": False,
         "adjustment_limit": 0.3,
         "activity_weight": 0.001,
         "activity_max_bonus": 0.02,
@@ -221,9 +221,20 @@ DEFAULTS: Dict[str, Any] = {
         "emotional_guard": {
             "enabled": True,
             "increment": 10,
+            "context_increment": 5,
             "cooldown": 1800,
             "reminder": "（小声提醒你：你好像有点太依赖我了。我可以陪你聊天，但别把我当成唯一的依靠，现实里的朋友、家人和生活更重要。）",
         },
+    },
+    "sleep_guard": {
+        "enabled": True,
+        "start_hour": 23,
+        "end_hour": 6,
+        "history_days": 14,
+        "min_nights": 3,
+        "min_messages": 12,
+        "cooldown_hours": 12,
+        "reminder": "（已经这个点了，先睡吧。明天醒了再来找我，我也在。）",
     },
     "blacklist": {
         "enabled": True,
@@ -508,7 +519,10 @@ class ConfigStore:
         for provider in get_path(data, "models.providers", []) or []:
             if isinstance(provider, dict) and provider.get("api_key"):
                 provider["api_key"] = SECRET_MASK
-        for path in ("qzone.skey", "qzone.p_skey", "bili.sessdata", "bili.bili_jct", "mail.auth_code"):
+        for path in (
+            "qzone.skey", "qzone.p_skey", "bili.sessdata", "bili.bili_jct",
+            "mail.auth_code", "image.api_key", "snowluma.webui_password",
+        ):
             value = get_path(data, path, "")
             if value:
                 set_path(data, path, SECRET_MASK)

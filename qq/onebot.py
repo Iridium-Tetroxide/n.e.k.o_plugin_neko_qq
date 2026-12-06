@@ -18,6 +18,8 @@ class OneBotClient:
         self.plugin = plugin
         self.on_event: Optional[EventHandler] = None
         self.on_ready: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None
+        self._login_task: Optional[asyncio.Task] = None
+        self._event_tasks: set = set()
         self.session: Optional[aiohttp.ClientSession] = None
         self.ws: Optional[aiohttp.ClientWebSocketResponse] = None
         self.connected = False
@@ -142,27 +144,35 @@ class OneBotClient:
             backoff = min(60.0, backoff * 1.7)
 
     async def _on_open(self) -> None:
-        try:
-            info = await self.call("get_login_info", {}, timeout=10)
-            if isinstance(info, dict):
-                data = info.get("data") if isinstance(info.get("data"), dict) else info
-                self.self_id = str((data or {}).get("user_id") or "")
-                self.nickname = str((data or {}).get("nickname") or "")
-                if self.self_id:
-                    self.plugin.cfg.set("bot.self_id", self.self_id)
-                    if not int(self.plugin.cfg.get("bot.qq", 0) or 0):
-                        self.plugin.cfg.set("bot.qq", int(self.self_id))
-        except Exception as exc:  # noqa: BLE001
-            # SnowLuma 等实现可能不在 WS 上响应 get_login_info；用配置兜底。
-            self.self_id = str(self.plugin.cfg.get("bot.self_id") or self.plugin.cfg.get("bot.qq") or "")
-            if self.plugin.logger:
-                self.plugin.logger.debug("neko_qq: get_login_info unavailable: %s", exc)
+        # Do not block the receive loop on get_login_info: some OneBot
+        # implementations never answer it, which used to freeze the socket for
+        # 10s after every (re)connect. Configured identity is enough for on_ready.
+        self.self_id = str(self.plugin.cfg.get("bot.self_id") or self.plugin.cfg.get("bot.qq") or "")
+        self.nickname = str(self.plugin.cfg.get("bot.nickname") or "")
+        self._login_task = asyncio.create_task(self._refresh_login_info(), name="neko_qq_login_info")
         if self.on_ready:
             try:
                 await self.on_ready({"self_id": self.self_id, "nickname": self.nickname})
             except Exception as exc:  # noqa: BLE001
                 if self.plugin.logger:
                     self.plugin.logger.warning("neko_qq: on_ready failed: %s", exc)
+
+    async def _refresh_login_info(self) -> None:
+        try:
+            info = await self.call("get_login_info", {}, timeout=5)
+            data = info.get("data") if isinstance(info, dict) and isinstance(info.get("data"), dict) else info
+            if isinstance(data, dict):
+                self_id = str(data.get("user_id") or "")
+                nickname = str(data.get("nickname") or "")
+                if self_id:
+                    self.self_id = self_id
+                    self.nickname = nickname
+                    self.plugin.cfg.set("bot.self_id", self_id)
+                    if not int(self.plugin.cfg.get("bot.qq", 0) or 0):
+                        self.plugin.cfg.set("bot.qq", int(self_id))
+        except Exception as exc:  # noqa: BLE001
+            if self.plugin.logger:
+                self.plugin.logger.debug("neko_qq: get_login_info unavailable: %s", exc)
 
     # -- protocol ----------------------------------------------------------
     async def _handle_text(self, raw: str) -> None:
@@ -187,7 +197,9 @@ class OneBotClient:
         if payload.get("post_type"):
             if self.on_event:
                 # 不能阻塞 WS 收包循环，否则事件处理里的 send_xxx 等不到 echo 响应。
-                asyncio.create_task(self._run_event(payload))
+                task = asyncio.create_task(self._run_event(payload), name="neko_qq_event")
+                self._event_tasks.add(task)
+                task.add_done_callback(self._event_tasks.discard)
 
     async def _run_event(self, payload: Dict[str, Any]) -> None:
         try:

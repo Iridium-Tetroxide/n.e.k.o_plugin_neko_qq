@@ -692,6 +692,7 @@
         <td class="muted">${esc(fmtTime(row.updated))}</td>
         <td>
           <button class="btn small" data-act="dependency-save">保存</button>
+          <button class="btn small" data-act="dependency-lock" data-qq="${esc(row.qq)}" data-locked="${row.locked ? '1' : '0'}">${row.locked ? '解锁' : '锁定'}</button>
           <button class="btn small" data-act="dependency-entries" data-qq="${esc(row.qq)}">${open ? '收起' : '记录'}</button>
         </td>`;
       tbody.appendChild(tr);
@@ -2123,6 +2124,18 @@
     }
   }
 
+  async function actDependencyLock(button) {
+    const qq = button.dataset.qq;
+    const locked = button.dataset.locked !== '1';
+    try {
+      await runEntry('dependency_lock', { qq: qq, locked: locked }, 30000);
+      toast((locked ? '已锁定 ' : '已解锁 ') + qq, 'ok');
+      await loadState(false);
+    } catch (err) {
+      toast('操作失败：' + err.message, 'err');
+    }
+  }
+
   function actDependencyEntries(button) {
     const qq = button.dataset.qq;
     if (OPEN_DEP.includes(qq)) {
@@ -2310,6 +2323,7 @@
       'favor-lock': () => actFavorLock(button),
       'dependency-save': () => actDependencySave(button),
       'dependency-entries': () => actDependencyEntries(button),
+      'dependency-lock': () => actDependencyLock(button),
               'favors-refresh': () => loadState(true),
       'trust-refresh': async (button) => {
         const before = button.textContent;

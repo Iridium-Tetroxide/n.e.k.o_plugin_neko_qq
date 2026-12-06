@@ -15,7 +15,6 @@ import asyncio
 import time
 from typing import Any, Dict, List, Optional
 
-import aiohttp
 
 DEFAULT_TRUST = 0.5
 OWNER_TRUST = 1.0
@@ -41,6 +40,13 @@ def band_label(band: str) -> str:
 def effective_trust(profile: Dict[str, Any]) -> Dict[str, Any]:
     """Derive a 0..1 trust summary from one mainline profile payload."""
     default = DEFAULT_TRUST
+    permission = str(profile.get("permission") or profile.get("trust_level") or "").lower()
+    if bool(profile.get("is_owner")) or permission in ("owner", "admin"):
+        default = OWNER_TRUST
+    elif permission in ("trusted", "trust", "friend"):
+        default = 0.8
+    elif permission in ("none", "blocked", "banned"):
+        default = 0.3
     try:
         adjustment = float(profile.get("adjustment_sum") or 0.0)
     except (TypeError, ValueError):
@@ -89,6 +95,7 @@ class TrustService:
     def __init__(self, plugin):
         self.plugin = plugin
         self._cache: Dict[str, Dict[str, Any]] = {}
+        self._failure_until: Dict[str, float] = {}
 
     # -- config ------------------------------------------------------------
     def enabled(self) -> bool:
@@ -112,7 +119,7 @@ class TrustService:
     def _register_api(self) -> str:
         return str(
             self.plugin.cfg.get("trust.register_api", "")
-            or "http://127.0.0.1:48912/internal/trust/register"
+            or "http://127.0.0.1:48912/internal/identity/accounts/ensure"
         )
 
     def owner_qq(self) -> str:
@@ -180,6 +187,7 @@ class TrustService:
         return self._apply_manual(summary, qq)
 
     async def _profile(self, qq: Any) -> Optional[Dict[str, Any]]:
+        import aiohttp
         account = f"qq:{qq}"
         try:
             timeout = aiohttp.ClientTimeout(total=3)
@@ -193,6 +201,7 @@ class TrustService:
             return None
 
     async def _register(self, qq: Any, name: str, owner: bool) -> bool:
+        import aiohttp
         payload = {"account_id": f"qq:{qq}"}
         try:
             timeout = aiohttp.ClientTimeout(total=4)
@@ -203,8 +212,9 @@ class TrustService:
             return False
 
     async def _waive(self) -> bool:
+        import aiohttp
         """Clear the legacy QQ trust barrier once so the mainline algorithm resolves."""
-        if not bool(self.plugin.cfg.get("trust.waive_barrier", True)):
+        if not bool(self.plugin.cfg.get("trust.waive_barrier", False)):
             return False
         if self.plugin.sqlite.get_kv("trust_barrier_waived", False):
             return True
@@ -264,6 +274,14 @@ class TrustService:
         if cached.get("known"):
             self._registry_upsert(account, name, False)
             return cached
+        if self.is_registered(account):
+            # Already ensured before: show the registry default immediately and
+            # do not hit the mainline again on every TTL expiry.
+            summary = self.registry_default(account)
+            summary["account"] = f"qq:{account}"
+            summary["ts"] = time.time()
+            self._cache[account] = summary
+            return dict(summary)
         await self._register(account, name, False)
         profile = await self._profile(account)
         if profile:
@@ -373,7 +391,9 @@ class TrustService:
             wanted = float(delta)
         except (TypeError, ValueError):
             wanted = 0.0
-        value = max(-1.0, min(1.0, round(current + wanted, 3)))
+        limit = float(self.plugin.cfg.get("trust.adjustment_limit", ADJUSTMENT_LIMIT) or ADJUSTMENT_LIMIT)
+        limit = max(0.0, min(1.0, limit))
+        value = max(-limit, min(limit, round(current + wanted, 3)))
         self.plugin.sqlite.set_kv(self._manual_key(account), value)
         if value:
             self._index_add(account)
@@ -386,6 +406,9 @@ class TrustService:
         if not self.enabled():
             return _default_summary("disabled")
         account = str(qq)
+        if self._failure_until.get(account, 0) > time.time():
+            row = self._cache.get(account)
+            return dict(row) if row else _default_summary("unreachable")
         if self.is_owner(account):
             summary = self._owner_summary(account)
             summary["account"] = f"qq:{account}"
@@ -398,8 +421,10 @@ class TrustService:
                 profile = await self._profile(account)
         if profile is None:
             summary = _default_summary("unreachable")
+            self._failure_until[account] = time.time() + 300
         else:
             summary = effective_trust(profile)
+            self._failure_until.pop(account, None)
         summary = self._apply_manual(summary, qq)
         summary["account"] = f"qq:{account}"
         summary["ts"] = time.time()
@@ -456,8 +481,12 @@ class TrustService:
             "medium": "你对这个人保持正常礼貌和友好，先观察，不急着亲近。",
             "low": "你对这个人信任不足：礼貌、简短、克制，不主动透露隐私，不承诺，不迎合亲密称呼。",
         }.get(band, "保持普通礼貌。")
+        source = str(trust.get("source") or "default")
+        from_mainline = source.startswith("mainline")
+        title = "主线信任度" if from_mainline else "信任度（本地兜底）"
+        note = "" if from_mainline else "（未能从主线读取，按默认信任处理，不要假装知道对方的真实信任等级）"
         return (
-            f"【主线信任度】当前对说话人的信任 {score:.2f}/1.00（{band_label(band)}）。\n"
+            f"【{title}】当前对说话人的信任 {score:.2f}/1.00（{band_label(band)}）{note}。\n"
             "【回复策略】信任度是主策略，优先于好感度；好感度只影响语气细节。"
             f"{guidance}"
         )
