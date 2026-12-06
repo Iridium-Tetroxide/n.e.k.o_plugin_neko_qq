@@ -370,7 +370,11 @@ class QQBot:
 
         # 情感依赖倾向：确定性识别，只在会进入模型的私聊/@/引用回复里计入，
         # 普通群聊消息不涨依赖度。
-        addressed = chat_type == "private" or bool(parsed.get("at_me")) or bool(parsed.get("reply_id"))
+        quoted_bot = False
+        if parsed.get("reply_id"):
+            quoted = self._sent_ids.get(str(parsed["reply_id"]))
+            quoted_bot = bool(quoted and str(quoted[1]) == str(chat_id))
+        addressed = chat_type == "private" or bool(parsed.get("at_me")) or quoted_bot
         if addressed and self.plugin.behavior.emotional_guard_enabled():
             try:
                 recent_text = " ".join(
@@ -423,11 +427,7 @@ class QQBot:
             return
 
         # Trigger classification.
-        direct = parsed["at_me"] or self._wake_hit(gate_text)
-        if parsed["reply_id"]:
-            target = self._sent_ids.get(str(parsed["reply_id"]))
-            if target and target[1] == str(chat_id):
-                direct = True
+        direct = addressed or self._wake_hit(gate_text)
         pref = self._preference_hit(gate_text)
 
         if direct and cfg.get("reply.at_always", True):
@@ -451,7 +451,8 @@ class QQBot:
             self.plugin.memory.record(chat_type, chat_id, model_text, qq=qq, name=name, role="user", message_id=message_id, media=images)
             return
 
-        self._dependency_allowed = chat_type == "private" or direct
+        self._dependency_allowed = addressed
+        self._affection_allowed = addressed
         history = self.plugin.memory.window(chat_type, chat_id)
         provider = self.plugin.llm.resolve(chat_type, chat_id)
         if not provider:
@@ -506,6 +507,8 @@ class QQBot:
         cleaned, favor_delta = extract_favor_delta(answer)
         cleaned, dependency_delta, dependency_reason = extract_dependency(cleaned)
         cleaned, blacklist_reason = extract_blacklist(cleaned)
+        if not getattr(self, "_affection_allowed", False) and favor_delta is not None and favor_delta > 0:
+            favor_delta = None
         self.last_favor_delta = favor_delta
         self.last_dependency_delta = dependency_delta
         if looks_like_silence(cleaned, marker):
@@ -522,6 +525,8 @@ class QQBot:
             return
 
         cleaned = strip_marker(cleaned, marker)
+        if not getattr(self, "_affection_allowed", False) and favor_delta is not None and favor_delta > 0:
+            favor_delta = None
         cleaned, favor_delta, dependency_delta, dependency_reason, blacklist_reason = await self._review_and_rewrite(
             cleaned,
             provider,
@@ -532,6 +537,9 @@ class QQBot:
             dependency_reason,
             blacklist_reason,
         )
+        if not getattr(self, "_affection_allowed", False):
+            favor_delta = None
+        self.last_favor_delta = favor_delta
         if not cleaned:
             self.stats["silent"] += 1
             return
@@ -573,7 +581,9 @@ class QQBot:
             except Exception as exc:  # noqa: BLE001 - favor must never break replies
                 if self.plugin.logger:
                     self.plugin.logger.warning("neko_qq: favor update failed: %s", exc)
-        if dependency_delta is not None and getattr(self, "_dependency_allowed", False):
+        if dependency_delta is not None and (
+            getattr(self, "_dependency_allowed", False) or dependency_delta < 0
+        ):
             try:
                 dep = await self.plugin.dependency.observe(
                     qq,
