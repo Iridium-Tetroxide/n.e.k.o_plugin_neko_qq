@@ -181,6 +181,7 @@ DEFAULTS: Dict[str, Any] = {
         "enabled": True,
         "base": 60,
         "half_life_hours": 12,
+        "group_swing": 10,
     },
     "favor": {
         "enabled": True,

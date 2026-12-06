@@ -111,8 +111,28 @@ class MoodService:
     def _store(self, value: float) -> None:
         self.plugin.sqlite.set_kv("mood", {"value": round(clamp(value, 0.0, 100.0), 2), "ts": time.time()})
 
+    def _store_group_base(self, value: float) -> None:
+        self.plugin.sqlite.set_kv(
+            "mood_group_base",
+            {"value": round(clamp(value, 0.0, 100.0), 2), "ts": time.time()},
+        )
+
+    def _group_base(self) -> float:
+        raw = self.plugin.sqlite.get_kv("mood_group_base", None)
+        if not isinstance(raw, dict):
+            return self.get()
+        try:
+            value = float(raw.get("value", self.get()))
+            ts = float(raw.get("ts", time.time()))
+        except (TypeError, ValueError):
+            return self.get()
+        base = self._base()
+        elapsed = max(0.0, time.time() - ts)
+        return clamp(base + (value - base) * math.pow(0.5, elapsed / self._half_life()), 0.0, 100.0)
+
     def set(self, value: float) -> float:
         self._store(float(value))
+        self._store_group_base(self.get())
         return self.get()
 
     def add(self, delta: float) -> float:
@@ -130,6 +150,23 @@ class MoodService:
             limit = abs(float(cap))
             delta = max(-limit, min(limit, delta))
         return self.set(self.get() + delta)
+
+    def observe_group(self, text: str, weight: float = 1.0) -> float:
+        """Move mood only inside the group budget set by the owner/private baseline.
+
+        Group members collectively may shift the mood at most ±mood.group_swing
+        around the baseline established by owner/manual/private interactions.
+        """
+        if not self.plugin.cfg.get("mood.enabled", True):
+            return self.get()
+        anchor = self._group_base()
+        delta = text_sentiment(text) * weight
+        if abs(delta) < 0.05:
+            delta = (anchor - self.get()) * 0.01
+        swing = abs(float(self.plugin.cfg.get("mood.group_swing", 10) or 10))
+        target = clamp(self.get() + delta, anchor - swing, anchor + swing)
+        self._store(target)
+        return self.get()
 
     def label(self) -> str:
         value = self.get()
@@ -490,13 +527,14 @@ class FavorService:
         from_mainline = source.startswith("mainline")
         source_note = "" if from_mainline or source.startswith("owner") else "（本地兜底/默认信任）"
         trust_title = "主线信任度" if from_mainline else "信任度（本地兜底）"
+        budget = self.budget_note(qq) if favor_enabled else ""
         return (
             f"【对当前说话人的好感度】{value:.0f}（{favor_band}）{'' if favor_enabled else '，好感度开关已关闭，不计入综合分'}。\n"
             f"【{trust_title}】{trust_score:.2f}/1.00（{trust_label}）{source_note}。\n"
             f"【综合得分】{score:.1f}/100（好感度×{info['favor_weight']:.1f} + 信任度×100×{info['trust_weight']:.1f}）。\n"
             f"【回复策略·综合分】{composite}。{guidance}\n"
             "【全阶段禁令】不接黄腔、不涉政；遇到这类话题礼貌拒绝并转移。"
-            f"{self.budget_note(qq)}"
+            f"{budget}"
         )
 
     def stage_block(self, qq: Any, trust: Optional[Dict[str, Any]] = None) -> str:

@@ -37,7 +37,12 @@ def band_label(band: str) -> str:
     return {"high": "高信任", "medium": "中信任", "low": "低信任"}.get(band, "未知")
 
 
-def effective_trust(profile: Dict[str, Any]) -> Dict[str, Any]:
+def effective_trust(
+    profile: Dict[str, Any],
+    adjustment_limit: float = ADJUSTMENT_LIMIT,
+    activity_weight: float = ACTIVITY_WEIGHT,
+    activity_max_bonus: float = ACTIVITY_MAX_BONUS,
+) -> Dict[str, Any]:
     """Derive a 0..1 trust summary from one mainline profile payload."""
     default = DEFAULT_TRUST
     permission = str(profile.get("permission") or profile.get("trust_level") or "").lower()
@@ -56,9 +61,9 @@ def effective_trust(profile: Dict[str, Any]) -> Dict[str, Any]:
     except (TypeError, ValueError):
         activity = 0
     # Mainline exactly: clamp(adjustment, +/-0.30) + min(0.02, min(cap, activity) * 0.001).
-    adjustment = max(-ADJUSTMENT_LIMIT, min(ADJUSTMENT_LIMIT, adjustment))
+    adjustment = max(-float(adjustment_limit), min(float(adjustment_limit), adjustment))
     counted = min(20, max(0, activity))
-    bonus = min(ACTIVITY_MAX_BONUS, counted * ACTIVITY_WEIGHT)
+    bonus = min(float(activity_max_bonus), counted * float(activity_weight))
     known = bool(profile.get("known"))
     pending = bool(profile.get("barrier_pending"))
     loaded = profile.get("loaded", True)
@@ -130,7 +135,10 @@ class TrustService:
         return bool(owner) and str(qq or "").strip() == owner
 
     def is_registered(self, qq: Any) -> bool:
-        return any(str(item.get("qq")) == str(qq or "") for item in self._registry())
+        return any(
+            str(item.get("qq")) == str(qq or "") and bool(item.get("registered", True))
+            for item in self._registry()
+        )
 
     def registry_default(self, qq: Any) -> Dict[str, Any]:
         summary = _default_summary("registry")
@@ -151,7 +159,7 @@ class TrustService:
                 out.append(item)
         return out
 
-    def _registry_upsert(self, qq: Any, name: str = "", owner: bool = False) -> None:
+    def _registry_upsert(self, qq: Any, name: str = "", owner: bool = False, registered: bool = True) -> None:
         account = str(qq or "").strip()
         if not account:
             return
@@ -167,6 +175,7 @@ class TrustService:
         if name:
             found["name"] = str(name)[:80]
         found["owner"] = bool(owner)
+        found["registered"] = bool(registered)
         found["last_seen"] = time.time()
         rows = rows[-200:]
         self.plugin.sqlite.set_kv("trust_accounts", rows)
@@ -240,7 +249,7 @@ class TrustService:
                 profile = await self._profile(qq)
             if not profile:
                 return
-            summary = effective_trust(profile)
+            summary = effective_trust(profile, *self._algo())
             summary = self._apply_manual(summary, qq)
             summary["account"] = f"qq:{qq}"
             summary["ts"] = time.time()
@@ -268,7 +277,7 @@ class TrustService:
             summary = self._owner_summary(account)
             summary["account"] = f"qq:{account}"
             self._cache[account] = summary
-            self._registry_upsert(account, name or account, True)
+            self._registry_upsert(account, name or account, True, registered=True)
             return dict(summary)
         cached = self.cached(account)
         if cached.get("known"):
@@ -282,15 +291,15 @@ class TrustService:
             summary["ts"] = time.time()
             self._cache[account] = summary
             return dict(summary)
-        await self._register(account, name, False)
+        registered = await self._register(account, name, False)
         profile = await self._profile(account)
         if profile:
-            summary = effective_trust(profile)
+            summary = effective_trust(profile, *self._algo())
             summary = self._apply_manual(summary, account)
             summary["account"] = f"qq:{account}"
             summary["ts"] = time.time()
             self._cache[account] = summary
-            self._registry_upsert(account, name, False)
+            self._registry_upsert(account, name, False, registered=True)
             try:
                 self.plugin.favor.enforce_cap(account)
             except Exception:  # noqa: BLE001
@@ -301,7 +310,7 @@ class TrustService:
         summary["ts"] = time.time()
         summary = self._apply_manual(summary, account)
         self._cache[account] = summary
-        self._registry_upsert(account, name, False)
+        self._registry_upsert(account, name, False, registered=bool(registered))
         return dict(summary)
 
     def accounts(self) -> List[Dict[str, Any]]:
@@ -400,6 +409,13 @@ class TrustService:
         return await self.fetch(account)
 
     # -- reads -------------------------------------------------------------
+    def _algo(self):
+        return (
+            float(self.plugin.cfg.get("trust.adjustment_limit", ADJUSTMENT_LIMIT) or ADJUSTMENT_LIMIT),
+            float(self.plugin.cfg.get("trust.activity_weight", ACTIVITY_WEIGHT) or ACTIVITY_WEIGHT),
+            float(self.plugin.cfg.get("trust.activity_max_bonus", ACTIVITY_MAX_BONUS) or ACTIVITY_MAX_BONUS),
+        )
+
     async def fetch(self, qq: Any) -> Dict[str, Any]:
         if not qq:
             return _default_summary("no-account")
@@ -423,7 +439,7 @@ class TrustService:
             summary = _default_summary("unreachable")
             self._failure_until[account] = time.time() + 300
         else:
-            summary = effective_trust(profile)
+            summary = effective_trust(profile, *self._algo())
             self._failure_until.pop(account, None)
         summary = self._apply_manual(summary, qq)
         summary["account"] = f"qq:{account}"
@@ -482,6 +498,12 @@ class TrustService:
             "low": "你对这个人信任不足：礼貌、简短、克制，不主动透露隐私，不承诺，不迎合亲密称呼。",
         }.get(band, "保持普通礼貌。")
         source = str(trust.get("source") or "default")
+        if source.startswith("owner") or trust.get("owner"):
+            return (
+                "【主线信任度】主人，信任 1.00/1.00（完全信任）。\n"
+                "【回复策略】信任度是主策略，优先于好感度；好感度只影响语气细节。"
+                "你可以亲近、愿意多说两句，但仍要遵守行为准则和边界。"
+            )
         from_mainline = source.startswith("mainline")
         title = "主线信任度" if from_mainline else "信任度（本地兜底）"
         note = "" if from_mainline else "（未能从主线读取，按默认信任处理，不要假装知道对方的真实信任等级）"

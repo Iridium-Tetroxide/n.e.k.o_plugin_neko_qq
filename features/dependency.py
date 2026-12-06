@@ -300,6 +300,9 @@ class DependencyService:
         if not qq or not self.enabled():
             result["reason"] = "disabled"
             return result
+        if self.is_locked(qq):
+            result["reason"] = "locked"
+            return result
         try:
             delta = float(raw_delta)
         except (TypeError, ValueError):

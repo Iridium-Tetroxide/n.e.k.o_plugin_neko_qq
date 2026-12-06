@@ -818,15 +818,17 @@ class QQBot:
         self._observe_mood(raw_text, 0.6, chat_type, qq)
 
     def _observe_mood(self, text: str, weight: float, chat_type: str, qq: str) -> None:
-        cap = None
-        if chat_type == "group":
-            try:
-                if not self.plugin.trust.is_owner(qq):
-                    cap = 10.0
-            except Exception:  # noqa: BLE001
-                cap = 10.0
         try:
-            self.plugin.mood.observe(text, weight, cap=cap)
+            owner = False
+            if chat_type == "group":
+                try:
+                    owner = self.plugin.trust.is_owner(qq)
+                except Exception:  # noqa: BLE001
+                    owner = False
+            if chat_type == "group" and not owner:
+                self.plugin.mood.observe_group(text, weight)
+            else:
+                self.plugin.mood.observe(text, weight)
         except Exception as exc:  # noqa: BLE001 - mood must never break replies
             if self.plugin.logger:
                 self.plugin.logger.warning("neko_qq: mood update failed: %s", exc)
